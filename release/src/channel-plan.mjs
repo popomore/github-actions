@@ -52,15 +52,19 @@ export async function channelAction({ paths, cwd = process.cwd(), env = process.
   const file = resolve(receiptFile), directory = file + '.plans';
   mkdirSync(directory, { recursive: true });
   const plans = results.map(plan => {
-    const path = resolve(directory, `${plan.unit}.json`), bytes = JSON.stringify(plan, null, 2) + '\n';
+    // Transport only the verified identity, so a retry's created/exists outcome
+    // cannot invalidate the original signed/binary artifact's plan checksum.
+    const portable = plan.tag ? { ...plan, status: 'verified', created: false } : plan;
+    const path = resolve(directory, `${plan.unit}.json`), bytes = JSON.stringify(portable, null, 2) + '\n';
     writeFileSync(path, bytes);
-    return { unit: plan.unit, release: Boolean(plan.tag), file: path, sha256: digest(bytes), channel: plan.channel === 'prerelease' ? 'preview' : plan.channel ?? '' };
+    return { unit: plan.unit, type: plan.type, release: Boolean(plan.tag), file: path, sha256: digest(bytes), channel: plan.channel === 'prerelease' ? 'preview' : plan.channel ?? '' };
   });
   mkdirSync(dirname(file), { recursive: true });
   const active = results.filter(plan => plan.tag), single = results.length === 1 ? plans[0] : null;
-  const receipt = { schema: 1, contract: CONTRACT, source_sha: env.GITHUB_SHA, status: active.length ? 'verified' : results.every(p => p.status === 'disabled') ? 'disabled' : 'unchanged', plans, results };
+  const sourceSha = git(cwd, 'rev-parse', `${env.GITHUB_SHA}^{commit}`);
+  const receipt = { schema: 1, contract: CONTRACT, source_sha: sourceSha, status: active.length ? 'verified' : results.every(p => p.status === 'disabled') ? 'disabled' : 'unchanged', plans, results };
   writeFileSync(file, JSON.stringify(receipt, null, 2) + '\n');
-  if (env.GITHUB_OUTPUT) for (const [key, value] of Object.entries({ release: Boolean(active.length), status: receipt.status, tag: active.length === 1 ? active[0].tag : '', version: active.length === 1 ? active[0].version : '', tags: JSON.stringify(active.map(p => p.tag)), created: active.some(p => p.created), 'source-sha': env.GITHUB_SHA, channel: single?.channel ?? '', 'plan-file': single?.file ?? '', 'plan-sha256': single?.sha256 ?? '', plans: JSON.stringify(plans), receipt: file })) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
+  if (env.GITHUB_OUTPUT) for (const [key, value] of Object.entries({ release: Boolean(active.length), status: receipt.status, tag: active.length === 1 ? active[0].tag : '', version: active.length === 1 ? active[0].version : '', tags: JSON.stringify(active.map(p => p.tag)), created: active.some(p => p.created), 'source-sha': sourceSha, 'unit-type': results.length === 1 ? results[0].type : '', channel: single?.channel ?? '', 'plan-file': single?.file ?? '', 'plan-sha256': single?.sha256 ?? '', plans: JSON.stringify(plans), receipt: file })) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
   console.log(JSON.stringify({ status: receipt.status, plans }));
   return receipt;
 }

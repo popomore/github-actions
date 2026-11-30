@@ -25,6 +25,9 @@ inputs:
   receipt-file:
     description: Optional receipt path.
 outputs:
+  unit-type:
+    description: One selected unit kind; git means tag-only flow with no concrete publisher.
+    value: ${{ steps.release.outputs.unit-type }}
   release:
     description: Whether any selected unit releases.
     value: ${{ steps.release.outputs.release }}

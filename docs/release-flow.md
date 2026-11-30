@@ -1,4 +1,4 @@
-# Release flows
+# Semantic-release flow
 
 A flow is the complete release orchestration. It decides when to release,
 calculates one semantic version, configures concrete Actions, connects build
@@ -34,10 +34,11 @@ chosen operation; it is not an automatic dispatcher. Per-channel `delivery`
 settings, resource/consumer hooks, package registries, Cloudflare environments
 and runner matrices are configured in the flow's source policy.
 
-- [semantic-release configuration](flows/semantic-release.md) defines the unit,
-  planner, operation policy and publication steps.
-- [Rust flow](flows/rust.md) configures the Cargo target matrix and packaging.
-- [macOS flow](flows/apple-macos.md) configures phased signing and publication.
+The [single configuration guide](flows/semantic-release.md) owns the common
+triggers, planner and artifact handoff. Its Rust and macOS sections replace only
+the corresponding build/delivery operation steps. They add no separate flow or
+version owner. Every new Action consumes the original common plan/checksum;
+Apple additionally retains its signing/platform record derived from that plan.
 
 A calling workflow that only needs one operation can use its [concrete Action](actions/README.md)
 with the already validated plan/policy. It does not need to copy the entire flow.
@@ -55,7 +56,8 @@ acceptance decisions.
 ## Compatibility and evidence
 
 The shared planner's default `legacy` API and existing Apple CI/push adapters
-remain available until callers migrate. Timestamp client compatibility and
+remain available until callers migrate; the [legacy Apple reference](compatibility/apple-macos.md)
+is kept outside standard flow configuration. Timestamp client compatibility and
 maintenance feeds stay with their product adapters. New flow configuration uses
 `channels`. Required source/plan and immutable-artifact checks remain in the
 concrete Action contracts.

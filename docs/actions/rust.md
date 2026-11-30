@@ -3,7 +3,7 @@
 Entry point: [`release-rust/action.yml`](../../release-rust/action.yml).
 Use a selected Cargo build or publication operation with an existing validated
 semantic plan. Configure package/targets, runners and Action composition in the
-[Rust flow guide](../flows/rust.md).
+[Rust Action configuration](../flows/semantic-release.md#rust-action-configuration).
 
 | Input | Operation |
 | --- | --- |

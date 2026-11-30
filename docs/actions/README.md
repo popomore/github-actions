@@ -1,7 +1,7 @@
 # Concrete release Actions
 
 Use a concrete Action for a selected operation when the calling workflow already
-has a validated release plan and operation policy. Use [Flows](../flows/README.md)
+has a validated release plan and operation policy. Use the [flow](../flows/README.md)
 when configuring triggers, semantic versioning, targets and Action composition.
 These entry points consume a chosen version; they do not select a flow or run a
 second version generator.
@@ -40,4 +40,4 @@ publication; it does not by itself establish a running installation. Only a
 matching observed revision and successful business checks can yield `deployed`.
 `partial` retains completed operations/expected hashes after an uncertain or
 failed delivery; inspect remote state before retrying. Rust adds build outputs,
-and macOS uses its phased plan/signed-artifact contract, as documented separately.
+and macOS adapts this same original plan into its phased signing-record contract, as documented separately.

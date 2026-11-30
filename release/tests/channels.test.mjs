@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { channelPlan, channelAction } from '../src/channel-plan.mjs';
 import { CONTRACT, validateChannelPlan, verifyRemotePlan, annotatedPlan, digest, readPlan, artifactVersion } from '../src/contract.mjs';
-import { validatePlan as validateApplePlan } from '../src/apple-pipeline.mjs';
+import { validatePlan as validateApplePlan, platformPlanFromFlow } from '../src/apple-pipeline.mjs';
 import { deliver, deliveryPolicy, runHook } from '../src/delivery/action.mjs';
 import { imageGitopsPolicy, prepareImageGitopsChange, submitImageGitopsCommit } from '../src/delivery/image-gitops.mjs';
 import { compareVersions, imageArgs, workerArgs } from '../src/delivery/adapters.mjs';
@@ -136,7 +136,7 @@ test('Apple stable accepts the trigger tag and shared plan, with Developer ID an
   f.git('tag', '-a', stable.tag, '-m', JSON.stringify(stable));
   const previous = process.cwd(); process.chdir(f.cwd); t.after(() => process.chdir(previous));
   const env = { ...f.env, GITHUB_REF: `refs/tags/${stable.tag}`, SOURCE_SHA: stable.source_sha, RELEASE_BRANCH: 'release', CI_RUN_ID: '', APPLE_PROFILE: 'preview-stable', APPLE_MANIFEST: '.release/app.json', APPLE_PREVIEW_SIGNING: 'developer-id', APPLE_STABLE_SIGNING: 'developer-id' };
-  const plan = { schema: 1, contract: CONTRACT, release: true, repository: stable.repository, sourceSha: stable.source_sha, branch: 'release', runId: env.GITHUB_RUN_ID, ciRunId: '', tag: stable.tag, version: stable.version, channel: 'stable', notes: stable.notes, semanticPlan: stable, signingMode: 'developer-id' };
+  const plan = platformPlanFromFlow(stable, env, f.save(stable).planHash);
   validateApplePlan(plan, env);
   assert.throws(() => validateApplePlan({ ...plan, notes: 'other plan' }, env), /differs/);
   assert.throws(() => validateApplePlan(plan, { ...env, GITHUB_REF: 'refs/heads/release' }));
@@ -168,4 +168,22 @@ test('concrete delivery refuses tag-only units before opening a plan or contacti
   let calls = 0;
   await assert.rejects(deliver({ type: 'git', planFile: 'not-a-publisher-plan', planHash: '', dryRun: false, fetchImpl: () => { calls++; } }), /handled by the release flow/);
   assert.equal(calls, 0);
+});
+test('the unified flow retains the same plan checksum after Preview identity tag creation', async t => {
+  const f = fixture(t), options = { paths: ['.release/app.json'], cwd: f.cwd, env: f.env, dryRun: true, receiptFile: resolve(f.cwd, '.git/portable.json') };
+  const first = await channelAction(options), original = readPlan(first.plans[0].file, first.plans[0].sha256);
+  f.git('tag', '-a', original.tag, '-m', JSON.stringify(original));
+  const retry = await channelAction(options);
+  assert.equal(retry.results[0].status, 'exists');
+  assert.equal(retry.plans[0].sha256, first.plans[0].sha256);
+  assert.equal(readPlan(retry.plans[0].file, retry.plans[0].sha256).status, 'verified');
+});
+test('a Stable flow transports the commit SHA rather than its annotated tag object', async t => {
+  const f = fixture(t), stable = await f.plan({ env: { ...f.env, GITHUB_REF: 'refs/heads/release' } });
+  f.git('tag', '-a', stable.tag, '-m', JSON.stringify(stable));
+  const env = { ...f.env, GITHUB_REF: `refs/tags/${stable.tag}`, GITHUB_SHA: f.git('rev-parse', stable.tag), GITHUB_OUTPUT: resolve(f.cwd, '.git/output') };
+  const result = await channelAction({ paths: ['.release/app.json'], cwd: f.cwd, env, dryRun: false, receiptFile: resolve(f.cwd, '.git/stable-flow.json') });
+  assert.equal(result.source_sha, stable.source_sha);
+  assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), new RegExp(`source-sha=${stable.source_sha}`));
+  assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /unit-type=assets/);
 });

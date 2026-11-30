@@ -3,14 +3,16 @@
 Entry point: [`apple-macos-release/action.yml`](../../apple-macos-release/action.yml).
 Use one selected plan/build/publish phase through a product adapter. Configure
 the three jobs, channel inputs, signing credentials and update destinations in
-the [macOS flow guide](../flows/apple-macos.md).
+the [macOS Action configuration](../flows/semantic-release.md#macos-action-configuration).
 
 | Phase | Operation |
 | --- | --- |
-| plan | Validate source and create/recover the immutable platform plan artifact. |
+| plan | Consume the original flow plan and create/recover its immutable signing record. |
 | build | Recover the original signed artifacts, or build/verify and retain them once. |
 | publish | Verify the plan and byte-identical final packages, authorize the source/tag and call the product publisher. |
 
+The `channels` plan phase requires the common planner's original `plan-file`
+and `plan-sha256`; it does not install or run a semantic engine.
 Key inputs are `phase`, `source-mode`, `manifest`, `profile`, `source-sha`, plan/
 signed artifact names, artifact directory, preview signing policy, product
 `settings`/`credentials` and token. The source mode `channels` consumes the common

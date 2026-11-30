@@ -80,7 +80,7 @@ JSON list across units. `created`, `source-sha` and `receipt` report write statu
 the exact source and the local batch receipt path. The receipt binds each unit's
 plan to its source; it is not proof of artifact publication.
 
-For a signed macOS application, use the [independent macOS Action](flows/apple-macos.md)
+For a signed macOS application, use the [macOS Action configuration](flows/semantic-release.md#macos-action-configuration)
 and its planner adapter. The generic tag-producing Action must exclude that
 unit so its tag is created only after the final signed packages are verified.
 

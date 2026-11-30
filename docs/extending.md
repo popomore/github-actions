@@ -6,7 +6,7 @@ Use `apple-macos-release` and implement the local adapter contract rather than
 copying the orchestration. The adapter supplies `setup`, `plan` (legacy mode), `env`, `build`,
 `verify` and `publish` hooks. Keep application identities, minimum OS/architecture,
 signing credentials, updater formats, feeds and build-number allocation with the
-product. The [adapter guide](flows/apple-macos.md#product-adapter) describes
+product. The [adapter guide](flows/semantic-release.md#macos-action-configuration) describes
 the exact data exchanged with the shared Action.
 
 Retain the original plan and final signed bytes. An existing tag cannot be

@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync, mkdi
 import { resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyArtifactReceipt } from './apple.mjs';
-import { CONTRACT, readUnit, annotatedPlan, validateChannelPlan, verifyRemotePlan, git } from './contract.mjs';
+import { CONTRACT, readUnit, readPlan, samePlan, digest, validateChannelPlan, verifyRemotePlan, git } from './contract.mjs';
 import { createTag } from './tags.mjs';
 
 const sha = /^[a-f0-9]{40}$/;
@@ -38,6 +38,27 @@ function signingPolicy(plan, env) {
   if (typeof mode !== 'string' || !/^[a-z]+(?:-[a-z]+)*$/.test(mode)) throw new Error('The platform Action must declare its signing policy');
   return mode;
 }
+export function validateFlowPlan(semantic, env, cwd = process.cwd()) {
+  if (semantic.schema !== 1 || semantic.kind !== 'semantic-release' || semantic.contract !== CONTRACT
+      || semantic.repository !== env.GITHUB_REPOSITORY || semantic.type !== 'apple' || semantic.manifest_path !== env.APPLE_MANIFEST
+      || !sha.test(env.GITHUB_SHA ?? '') || env.GITHUB_EVENT_NAME !== 'push'
+      || git(cwd, 'rev-parse', `${env.GITHUB_SHA}^{commit}`) !== semantic.source_sha || git(cwd, 'rev-parse', 'HEAD') !== semantic.source_sha
+      || !allowedBranch(semantic.source_branch, env.APPLE_PROFILE)) throw new Error('Apple requires the unified flow plan at its triggering source');
+  const { unit, manifestSha } = readUnit(cwd, semantic.source_sha, semantic.manifest_path);
+  if (unit.unit !== semantic.unit || unit.type !== 'apple' || semantic.manifest_sha !== manifestSha && semantic.status !== 'disabled') throw new Error('Unified flow plan differs from its Apple unit');
+  if (semantic.tag) validateChannelPlan(semantic, { cwd, env, type: 'apple' });
+  else if (!['disabled', 'unchanged'].includes(semantic.status) || semantic.source_branch !== 'main' || env.GITHUB_REF !== 'refs/heads/main') throw new Error('Invalid no-release flow plan');
+  return semantic;
+}
+export function platformPlanFromFlow(semantic, env, flowPlanSha256) {
+  validateFlowPlan(semantic, env);
+  if (!/^[a-f0-9]{64}$/.test(flowPlanSha256 ?? '')) throw new Error('Original unified flow plan checksum is required');
+  const preview = semantic.source_branch === 'main';
+  return { schema: 1, contract: CONTRACT, repository: semantic.repository, sourceSha: semantic.source_sha, branch: semantic.source_branch,
+    runId: env.GITHUB_RUN_ID, ciRunId: '', release: Boolean(semantic.tag), tag: semantic.tag ?? '', version: semantic.version ?? '', notes: semantic.notes ?? '',
+    channel: preview ? 'preview' : 'stable', signingMode: preview ? env.APPLE_PREVIEW_SIGNING : 'developer-id',
+    flowPlanSha256, semanticPlanDigest: digest(JSON.stringify(semantic)), semanticPlan: semantic };
+}
 export function validatePlan(plan, env) {
   if (!['preview-only', 'preview-stable', 'maintenance'].includes(env.APPLE_PROFILE)
       || plan.schema !== 1 || typeof plan.release !== 'boolean' || !sha.test(plan.sourceSha)
@@ -51,6 +72,7 @@ export function validatePlan(plan, env) {
   if (env.APPLE_MANIFEST) {
     if (plan.contract !== CONTRACT || plan.signingMode !== signingPolicy(plan, env)) throw new Error('Channel Apple signing policy differs from the saved plan');
     const semantic = plan.semanticPlan;
+    if (!/^[a-f0-9]{64}$/.test(plan.flowPlanSha256 ?? '') || plan.semanticPlanDigest !== digest(JSON.stringify(semantic))) throw new Error('Apple platform record lost its unified flow plan binding');
     validateChannelPlan(semantic, { env, type: 'apple' });
     if (semantic.source_sha !== plan.sourceSha || semantic.source_branch !== plan.branch || semantic.tag !== plan.tag || semantic.version !== plan.version
         || semantic.notes !== plan.notes || (semantic.channel === 'prerelease' ? 'preview' : 'stable') !== plan.channel || semantic.manifest_path !== env.APPLE_MANIFEST) throw new Error('Apple plan differs from the shared semantic plan');
@@ -112,20 +134,9 @@ export async function main(mode, env = process.env) {
   if (mode === 'source') {
     if (!['preview-only', 'preview-stable', 'maintenance'].includes(env.APPLE_PROFILE)) throw new Error('Invalid Apple profile');
     if (env.APPLE_SOURCE_MODE === 'channels') {
-      if (!env.APPLE_MANIFEST || env.GITHUB_EVENT_NAME !== 'push' || !sha.test(env.GITHUB_SHA)) throw new Error('Channel Apple release requires main or stable tag push');
-      const source = git(process.cwd(), 'rev-parse', `${env.GITHUB_SHA}^{commit}`);
-      const { unit } = readUnit(process.cwd(), source, env.APPLE_MANIFEST);
-      if (unit.type !== 'apple') throw new Error('Apple requires an apple release unit');
-      if (env.GITHUB_REF === 'refs/heads/main') {
-        const tip = await api('git/ref/heads/main', env);
-        output(validatePush({ ...env, GITHUB_SHA: source }, tip), env);
-      } else {
-        const semantic = annotatedPlan(process.cwd(), env.GITHUB_REF?.slice(10));
-        validateChannelPlan(semantic, { env, type: 'apple' });
-        if (semantic.manifest_path !== env.APPLE_MANIFEST || !allowedBranch('release', env.APPLE_PROFILE)) throw new Error('Stable channel is not configured');
-        await verifyRemotePlan(semantic, { token: env.GH_TOKEN, apiUrl: env.GITHUB_API_URL });
-        output({ branch: 'release', 'source-sha': source }, env);
-      }
+      const semantic = validateFlowPlan(readPlan(env.APPLE_SEMANTIC_PLAN, env.APPLE_SEMANTIC_PLAN_SHA256), env);
+      if (semantic.tag) await verifyRemotePlan(semantic, { token: env.GH_TOKEN, apiUrl: env.GITHUB_API_URL });
+      output({ branch: semantic.source_branch, 'source-sha': semantic.source_sha }, env);
     } else if (env.APPLE_SOURCE_MODE === 'push') {
       const tip = await api('git/ref/heads/main', env);
       output(validatePush(env, tip), env);
@@ -138,13 +149,16 @@ export async function main(mode, env = process.env) {
       const tip = await api(`git/ref/heads/${encodeURIComponent(run.head_branch)}`, env);
       output(validateSource(run, workflow, env, tip.object?.sha), env);
     }
-  } else if (mode === 'channel-plan') {
-    if (!env.APPLE_MANIFEST || env.APPLE_SOURCE_MODE !== 'channels') throw new Error('A channel manifest is required');
-    const { channelPlan } = await import('./channel-plan.mjs');
-    const semantic = await channelPlan({ manifestPath: env.APPLE_MANIFEST, env, dryRun: false, token: env.GH_TOKEN });
-    const plan = { schema: 1, contract: CONTRACT, repository: env.GITHUB_REPOSITORY, sourceSha: semantic.source_sha, branch: semantic.source_branch,
-      runId: env.GITHUB_RUN_ID, ciRunId: '', release: Boolean(semantic.tag), tag: semantic.tag ?? '', version: semantic.version ?? '', notes: semantic.notes ?? '',
-      channel: semantic.channel === 'prerelease' ? 'preview' : 'stable', signingMode: semantic.channel === 'prerelease' ? env.APPLE_PREVIEW_SIGNING : 'developer-id', semanticPlan: semantic };
+  } else if (mode === 'retain-input') {
+    const bytes = readFileSync(env.APPLE_FLOW_PLAN_FILE);
+    readPlan(env.APPLE_FLOW_PLAN_FILE, env.APPLE_FLOW_PLAN_SHA256);
+    const directory = resolve(env.RUNNER_TEMP, 'apple-flow-plans'); mkdirSync(directory, { recursive: true });
+    const file = resolve(directory, `${env.APPLE_FLOW_PLAN_SHA256}.json`); writeFileSync(file, bytes, { mode: 0o600 });
+    appendFileSync(env.GITHUB_ENV, `APPLE_SEMANTIC_PLAN=${file}\nAPPLE_SEMANTIC_PLAN_SHA256=${env.APPLE_FLOW_PLAN_SHA256}\n`);
+  } else if (mode === 'plan-from-flow') {
+    if (!env.APPLE_MANIFEST || env.APPLE_SOURCE_MODE !== 'channels') throw new Error('A unified flow plan is required');
+    const semantic = readPlan(env.APPLE_SEMANTIC_PLAN, env.APPLE_SEMANTIC_PLAN_SHA256);
+    const plan = platformPlanFromFlow(semantic, env, env.APPLE_SEMANTIC_PLAN_SHA256);
     mkdirSync(resolve(env.RELEASE_PLAN, '..'), { recursive: true });
     writeFileSync(env.RELEASE_PLAN, JSON.stringify(plan, null, 2) + '\n');
   } else if (mode === 'find') {
@@ -160,8 +174,13 @@ export async function main(mode, env = process.env) {
   } else {
     const plan = validatePlan(JSON.parse(readFileSync(env.RELEASE_PLAN, 'utf8')), env);
     if (execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== plan.sourceSha) throw new Error('Checkout differs from tested source');
-    if (mode === 'plan') output({ release: plan.release, tag: plan.tag ?? '', version: plan.version ?? '', channel: plan.channel ?? '' }, env);
-    else if (mode === 'guard') {
+    if (mode === 'plan') {
+      if (env.APPLE_COMPARE_FLOW_PLAN === 'true') {
+        const current = validateFlowPlan(readPlan(env.APPLE_SEMANTIC_PLAN, env.APPLE_SEMANTIC_PLAN_SHA256), env);
+        if (!samePlan(current, plan.semanticPlan)) throw new Error('Retained Apple record differs from the unified flow identity');
+      }
+      output({ release: plan.release, tag: plan.tag ?? '', version: plan.version ?? '', channel: plan.channel ?? '' }, env);
+    } else if (mode === 'guard') {
       if (plan.contract === CONTRACT && plan.channel === 'stable') {
         // The stable trigger tag must already exist. A prior draft/published
         // candidate still prohibits a second signing build without retained bytes.

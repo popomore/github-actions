@@ -1,13 +1,11 @@
-# Flow configuration
+# Semantic-release flow
 
-Use these guides to configure a complete release and its concrete Actions.
+There is one standard release flow: **source → semantic plan → build → deliver → accept**.
+Main directly delivers Preview; a semantic tag from release delivers Stable.
 
-| Guide | Configuration scope |
-| --- | --- |
-| [Overview](../release-flow.md) | Stages, Preview/Stable triggers and tag-only distribution. |
-| [semantic-release](semantic-release.md) | Unit policy, planner, selected Action steps, targets and hooks. |
-| [Rust](rust.md) | Cargo target matrix, features, packaging and assets/registry choice. |
-| [macOS](apple-macos.md) | Plan/build/publish jobs, product adapter, signing and update channels. |
+[Configure the flow](semantic-release.md), including concrete Action selection,
+Cargo targets, macOS signing phases, Cloudflare environments and resource hooks.
+These are configuration choices within the same flow, not separate platform flows.
 
-The [concrete Action references](../actions/README.md) describe operation inputs,
-outputs and prerequisites. They do not choose the product's complete flow.
+See the [stage/channel overview](../release-flow.md) and the separate
+[concrete Action interfaces](../actions/README.md).
