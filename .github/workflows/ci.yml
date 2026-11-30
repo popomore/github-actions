@@ -16,6 +16,8 @@ jobs:
         os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: '1.97.0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,6 +32,8 @@ jobs:
           version: '10.34.9'
           cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install the pinned Rust fixture toolchain
+        run: rustup toolchain install 1.97.0 --profile minimal
       - run: pnpm check
       - run: pnpm test
       - name: Verify Python distribution metadata

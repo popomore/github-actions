@@ -99,6 +99,7 @@ for existing helper compatibility; Action channel outputs are `preview` / `stabl
 | assets | `files`, optional `repository` and committed `notes_file`. Foreign public targets require `notes_file`; generated notes stay in the private/source plan. |
 | npm | `files` (one tgz), `package`, `registry` (HTTPS), `access`, `dist_tag`. Use a dedicated Preview dist-tag. |
 | python | `files` (wheel + sdist), `package`, `repository_url`, version-specific `index_json_url` supporting `{version}` substitution. |
+| rust | `distribution` (`assets` / `registry`), `cargo_manifest`, `package`, optional feature selection. Assets declare `targets`/`bins` and optional source-owned `finalize`; registry declares `registry`/`index_url`. See [Rust integration](rust-release.md). |
 | image | `image` (explicit registry), `context`, optional `dockerfile`, `platforms`, `build_args`, `output`, `gitops`. Build args may substitute `{version}` and `{source_sha}`. |
 | worker | One `directory`/`environment` and optional `config`, or an ordered `workers` array of named targets with those fields. Preview and Stable environments must differ for each name. Use the product's locked `pnpm exec wrangler`. |
 | git | Empty channel policy is sufficient. |

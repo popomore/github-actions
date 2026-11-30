@@ -24,7 +24,7 @@ and artifact lookup from the shared scripts. Platform signing policy is explicit
 in the Action; the macOS entry point declares Developer ID for stable artifacts.
 A new platform still needs its own signing/provisioning and publication checks.
 
-For assets, npm, Python, image, Worker and Git releases, use the existing typed
+For assets, npm, Python, Rust, image, Worker and Git releases, use the existing typed
 Actions and source-owned delivery policies in [typed integration](typed-release.md).
 Add product resource and consumer hooks there. A new ecosystem still needs its
 own validation and immutable publication implementation.

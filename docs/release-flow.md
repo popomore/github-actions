@@ -43,6 +43,7 @@ Targets and resource/consumer hooks come from the source unit's per-channel
 | `assets` / `release-assets` | Exact GitHub Release files and a distribution manifest; optional source-owned consumer and verification scripts. Public cross-repository notes must be explicitly prepared. |
 | `npm` / `release-npm` | One packed tarball, exact package/version/integrity and explicit registry/access/dist-tag. Preview cannot update `latest`. |
 | `python` / `release-python` | Wheel and sdist, metadata/twine checks and exact index digests; Preview projects to PEP 440 `X.Y.Z.devN`. An assets-only Python project uses `release-assets`. |
+| `rust` / `release-rust` | Locked Cargo package/target/features, version-bound binary build receipts and final product packaging; GitHub assets or explicitly selected registry publication with crate checksum verification. |
 | `image` / `release-image` | Buildx, immutable source label and registry digest; source-approved image-only GitOps updates run inside the same Action. A committed image reference still needs runtime acceptance. |
 | `worker` / `release-worker` | Locked product Wrangler, distinct explicit environments, same-flow resource preparation, deployment evidence and optional runtime verification. |
 | `apple` / `apple-macos-release` | Shared semantic plan, retained signed packages, declared Preview signing and required Stable Developer ID policy and product updater/publication adapter. |
@@ -70,6 +71,10 @@ corresponding release's preparation/consumption hooks. K3s platform, application
 configuration, Secret targets, DNS, gateway, monitoring and registry remain one
 GitOps consumer flow. General configuration changes still use reviewed PRs;
 the shared image-only writer requires an explicit approved source policy.
+
+Rust-based images, signed native applications and Browser WASM keep their image,
+Apple and product-specific assets workflows. A Rust registry is optional; binary
+products do not acquire a crates.io requirement. See [Rust integration](rust-release.md).
 
 iOS/archive provisioning, TestFlight/App Store submission, real signing,
 installed-client upgrades and live service acceptance are product responsibilities

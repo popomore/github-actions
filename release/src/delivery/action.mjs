@@ -7,6 +7,7 @@ import { artifacts, command, inside } from './files.mjs';
 import { publishAssets } from './assets.mjs';
 import { publishNpm, publishPython, releaseImage, releaseWorker, workerArgs } from './adapters.mjs';
 import { imageGitopsPolicy, updateImageGitops } from './image-gitops.mjs';
+import { rustPolicy, rustAssets, prepareRustRegistry, publishRustRegistry } from './rust.mjs';
 import { githubGitopsApi } from './gitops-api.mjs';
 
 export function workerTargets(policy) {
@@ -48,9 +49,10 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
       || !Array.isArray(result.checks) || !result.checks.length || result.checks.some(row => typeof row.name !== 'string' || !row.name || row.passed !== true))) throw new Error('Runtime verification requires an observed revision and passing business checks');
   return result;
 }
-export async function deliver({ type, planFile, planHash, files: selectedFiles, dryRun = true, token = '', gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
+export async function deliver({ type, planFile, planHash, files: selectedFiles, buildReceipts, dryRun = true, token = '', gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
   const plan = readPlan(planFile, planHash), unit = validateChannelPlan(plan, { cwd, env, dryRun, type });
   const policy = deliveryPolicy(unit, plan);
+  if (type === 'rust') rustPolicy(policy);
   const workers = type === 'worker' ? workerTargets(policy).map(row => ({ ...row, directory: inside(cwd, row.directory), root: cwd, config: row.config ?? '', dryRun })) : [];
   workers.forEach(workerArgs);
   const imagePolicy = type === 'image' ? imageGitopsPolicy(policy.gitops, plan, policy.image) : null;
@@ -91,6 +93,20 @@ export async function deliver({ type, planFile, planHash, files: selectedFiles, 
       value.target = await (publishers.npm ?? publishNpm)({ file: files[0], version: value.artifact_version, registry: policy.registry, access: policy.access, distTag: policy.dist_tag, expectedName: policy.package, dryRun });
     } else if (type === 'python') {
       value.target = await (publishers.python ?? publishPython)({ files, version: value.artifact_version, expectedName: policy.package, repositoryUrl: policy.repository_url, indexJsonUrl: policy.index_json_url?.replaceAll('{version}', value.artifact_version), dryRun, fetchImpl });
+    } else if (type === 'rust') {
+      if (policy.distribution === 'assets') {
+        const rustFiles = rustAssets({ plan, planHash, policy, buildReceipts, cwd });
+        value.artifacts = rustFiles.map(({ path, ...row }) => row);
+        const repository = policy.repository ?? plan.repository;
+        if (repository !== plan.repository && !policy.notes_file) throw new Error('Public Rust distribution requires explicit public notes');
+        const notes = policy.notes_file ? git(cwd, 'show', `${plan.source_sha}:${sourcePath(policy.notes_file)}`) : plan.notes;
+        value.target = dryRun ? { distribution: 'assets', repository, published: false } : await (publishers.assets ?? publishAssets)({ plan, files: rustFiles, token, repository, notes, apiUrl: env.GITHUB_API_URL, fetchImpl });
+      } else {
+        const prepared = prepareRustRegistry({ plan, policy, cwd, env });
+        value.artifacts = [{ name: prepared.file.name, size: prepared.file.size, sha256: prepared.file.sha256 }];
+        value.target = { distribution: 'registry', registry: policy.registry, package: policy.package, version: plan.version, sha256: prepared.file.sha256 };
+        Object.assign(value.target, await (publishers.rust ?? publishRustRegistry)({ prepared, policy, dryRun, env, fetchImpl }));
+      }
     } else if (type === 'image') {
       inside(cwd, policy.context); if (policy.dockerfile) inside(cwd, policy.dockerfile);
       // Version projections are substitutions, never another version calculator.
@@ -130,7 +146,7 @@ export async function main(env = process.env) {
   const dryRun = env.RELEASE_DRY_RUN || 'true';
   if (!['true', 'false'].includes(dryRun)) throw new Error('dry-run must be boolean');
   return deliver({ type: env.RELEASE_TYPE, planFile: env.RELEASE_PLAN_FILE, planHash: env.RELEASE_PLAN_SHA256,
-    files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
+    files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, buildReceipts: env.RELEASE_BUILD_RECEIPTS ? JSON.parse(env.RELEASE_BUILD_RECEIPTS) : undefined, dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
     gitopsToken: env.RELEASE_GITOPS_TOKEN, receiptFile: env.RELEASE_RECEIPT_FILE || resolve(env.RUNNER_TEMP || process.cwd(), `release-${env.RELEASE_TYPE}.json`), env });
 }
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1; });

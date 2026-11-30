@@ -10,6 +10,7 @@ Public release Actions for popomore projects.
 | [`release-assets`](release-assets/action.yml) | Typed assets delivery with product preparation, consumption and verification. | [Typed integration](docs/typed-release.md) |
 | [`release-npm`](release-npm/action.yml) | Typed npm delivery with product preparation, consumption and verification. | [Typed integration](docs/typed-release.md) |
 | [`release-python`](release-python/action.yml) | Typed python delivery with product preparation, consumption and verification. | [Typed integration](docs/typed-release.md) |
+| [`release-rust`](release-rust/action.yml) | Cargo binary builds, retained target artifacts and assets or explicit crate registry delivery. | [Rust integration](docs/rust-release.md) |
 | [`release-image`](release-image/action.yml) | Typed image delivery with product preparation, consumption and verification. | [Typed integration](docs/typed-release.md) |
 | [`release-worker`](release-worker/action.yml) | Typed worker delivery with product preparation, consumption and verification. | [Typed integration](docs/typed-release.md) |
 | [`release-git`](release-git/action.yml) | Typed git delivery with product preparation, consumption and verification. | [Typed integration](docs/typed-release.md) |

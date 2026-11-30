@@ -14,6 +14,8 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: '1.97.0'
     permissions:
       contents: write
     steps:
@@ -30,6 +32,8 @@ jobs:
           version: '10.34.9'
           cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install the pinned Rust fixture toolchain
+        run: rustup toolchain install 1.97.0 --profile minimal
       - run: pnpm check
       - run: pnpm test
       - id: plan
