@@ -5,15 +5,24 @@ import { readPlan, validateChannelPlan, verifyRemotePlan, sourcePath, git, diges
 import { createTag } from '../tags.mjs';
 import { artifacts, command, inside } from './files.mjs';
 import { publishAssets } from './assets.mjs';
-import { publishNpm, publishPython, releaseImage, releaseWorker } from './adapters.mjs';
+import { publishNpm, publishPython, releaseImage, releaseWorker, workerArgs } from './adapters.mjs';
 import { imageGitopsPolicy, updateImageGitops } from './image-gitops.mjs';
 import { githubGitopsApi } from './gitops-api.mjs';
 
+export function workerTargets(policy) {
+  const targets = policy.workers ?? [{ name: 'default', directory: policy.directory, config: policy.config, environment: policy.environment }];
+  if (!Array.isArray(targets) || !targets.length || targets.length > 32 || new Set(targets.map(row => row?.name)).size !== targets.length
+      || targets.some(row => !/^[a-z][a-z0-9-]*$/.test(row?.name ?? '') || typeof row.directory !== 'string' || !/^[\w-]+$/.test(row.environment ?? ''))) throw new Error('Worker delivery requires named targets with explicit directories and environments');
+  return targets;
+}
 export function deliveryPolicy(unit, plan) {
   const channel = plan.channel === 'prerelease' ? 'preview' : 'stable';
   const policy = unit.delivery?.[channel];
   if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('Source unit must declare the delivery policy for this channel');
-  if (unit.type === 'worker' && (!policy.environment || unit.delivery.preview?.environment === unit.delivery.stable?.environment)) throw new Error('Worker preview and stable require distinct explicit environments');
+  if (unit.type === 'worker') {
+    const targets = workerTargets(policy), other = unit.delivery[channel === 'preview' ? 'stable' : 'preview'];
+    if (other && targets.some(row => workerTargets(other).some(peer => peer.name === row.name && peer.environment === row.environment))) throw new Error('Worker preview and stable require distinct explicit environments');
+  }
   if (unit.type === 'npm' && (policy.dist_tag === 'latest' && channel === 'preview' || !policy.dist_tag)) throw new Error('Preview cannot update the npm latest channel');
   return policy;
 }
@@ -42,6 +51,8 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
 export async function deliver({ type, planFile, planHash, files: selectedFiles, dryRun = true, token = '', gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
   const plan = readPlan(planFile, planHash), unit = validateChannelPlan(plan, { cwd, env, dryRun, type });
   const policy = deliveryPolicy(unit, plan);
+  const workers = type === 'worker' ? workerTargets(policy).map(row => ({ ...row, directory: inside(cwd, row.directory), root: cwd, config: row.config ?? '', dryRun })) : [];
+  workers.forEach(workerArgs);
   const imagePolicy = type === 'image' ? imageGitopsPolicy(policy.gitops, plan, policy.image) : null;
   if (!dryRun && imagePolicy?.enabled && !gitopsToken) throw new Error('Image GitOps requires its explicit token before publication');
   const file = resolve(receiptFile), targetFile = file + '.target.json';
@@ -91,7 +102,12 @@ export async function deliver({ type, planFile, planHash, files: selectedFiles, 
         value.target.runtime_pending = true;
       }
     } else if (type === 'worker') {
-      value.target = await (publishers.worker ?? releaseWorker)({ directory: inside(cwd, policy.directory), root: cwd, config: policy.config ?? '', environment: policy.environment, dryRun });
+      value.target = { workers: [] };
+      for (const worker of workers) {
+        const result = await (publishers.worker ?? releaseWorker)(worker);
+        value.target.workers.push({ name: worker.name, ...result });
+        published = !dryRun;
+      }
     } else if (type === 'git') {
       value.target = { repository: plan.repository, tag: plan.tag, published: !dryRun };
     } else throw new Error('Use the Apple Action for signed package delivery');

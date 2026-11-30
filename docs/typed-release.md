@@ -100,7 +100,7 @@ for existing helper compatibility; Action channel outputs are `preview` / `stabl
 | npm | `files` (one tgz), `package`, `registry` (HTTPS), `access`, `dist_tag`. Use a dedicated Preview dist-tag. |
 | python | `files` (wheel + sdist), `package`, `repository_url`, version-specific `index_json_url` supporting `{version}` substitution. |
 | image | `image` (explicit registry), `context`, optional `dockerfile`, `platforms`, `build_args`, `output`, `gitops`. Build args may substitute `{version}` and `{source_sha}`. |
-| worker | `directory`, `environment`, optional `config`. Preview and Stable environments must differ. Use the product's locked `pnpm exec wrangler`. |
+| worker | One `directory`/`environment` and optional `config`, or an ordered `workers` array of named targets with those fields. Preview and Stable environments must differ for each name. Use the product's locked `pnpm exec wrangler`. |
 | git | Empty channel policy is sufficient. |
 
 A source-approved image `gitops` policy names `repository`, `branch`, `image`,
@@ -112,6 +112,10 @@ separately. This capability does not grant permission to bypass a product's PR
 policy; organizations must explicitly approve its image-only scope.
 
 ## Resource, consumer and acceptance hooks
+
+A multi-Worker product uses one semantic plan and an ordered `workers` list;
+preparation runs once, each deployment is recorded, and a later failure keeps
+already-deployed Worker evidence in a partial receipt.
 
 Any channel may name committed Node scripts as `prepare`, `consume` and `verify`.
 The Action checks the entry script's bytes against the plan source and runs it
