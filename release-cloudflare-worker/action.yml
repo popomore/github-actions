@@ -1,5 +1,5 @@
-name: Release git
-description: Deliver one source-bound git release, including its configured preparation, consumption and verification.
+name: Release Cloudflare Worker
+description: Deliver one source-bound Cloudflare Worker release, including its configured preparation, consumption and verification.
 inputs:
   plan-file:
     description: Exact channel plan produced by release mode channels.
@@ -15,20 +15,15 @@ inputs:
   token:
     description: Explicitly scoped workflow token for provenance and GitHub publication.
     default: ${{ github.token }}
-  gitops-token:
-    description: Optional separately scoped token for source-approved image GitOps updates.
   receipt-file:
     description: Optional output receipt path.
 outputs:
   status:
-    description: verified, published, deployed, partial or failed; a GitOps commit alone is published.
+    description: verified, published, deployed, partial or failed; runtime acceptance is separate.
     value: ${{ steps.delivery.outputs.status }}
   receipt:
     description: Delivery and runtime evidence receipt file.
     value: ${{ steps.delivery.outputs.receipt }}
-  image-ref:
-    description: Immutable image digest reference when applicable.
-    value: ${{ steps.delivery.outputs.image-ref }}
 runs:
   using: composite
   steps:
@@ -40,12 +35,11 @@ runs:
       shell: bash
       env:
         RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
-        RELEASE_TYPE: git
+        RELEASE_TYPE: cloudflare-worker
         RELEASE_PLAN_FILE: ${{ inputs.plan-file }}
         RELEASE_PLAN_SHA256: ${{ inputs.plan-sha256 }}
         RELEASE_FILES: ${{ inputs.files }}
         RELEASE_DRY_RUN: ${{ inputs.dry-run }}
         RELEASE_TOKEN: ${{ inputs.token }}
-        RELEASE_GITOPS_TOKEN: ${{ inputs.gitops-token }}
         RELEASE_RECEIPT_FILE: ${{ inputs.receipt-file }}
       run: node "$RELEASE_ACTION_ROOT/release/src/delivery/action.mjs"

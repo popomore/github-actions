@@ -1,7 +1,7 @@
-# Rust releases
+# Configure the Rust release flow
 
 `release-rust` adds Cargo-specific build and artifact checks to the existing
-[main Preview / release-tag Stable flow](release-flow.md). semantic-release
+[main Preview / release-tag Stable flow](../release-flow.md). semantic-release
 remains the only version owner. Rust uses its canonical SemVer version directly.
 
 Select one explicit distribution:

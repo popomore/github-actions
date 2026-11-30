@@ -13,9 +13,5 @@
   "ignore": [
     "**/*.md"
   ],
-  "auto_on_release": false,
-  "delivery": {
-    "preview": {},
-    "stable": {}
-  }
+  "auto_on_release": false
 }

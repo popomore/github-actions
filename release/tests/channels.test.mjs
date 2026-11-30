@@ -60,7 +60,7 @@ test('main directly plans preview; release plans stable; tag consumes the same i
   const consumed = await f.plan({ env: tagEnv, dryRun: false });
   assert.equal(consumed.version, stable.version); assert.equal(consumed.notes, stable.notes); assert.equal(consumed.source_sha, stable.source_sha);
   validateChannelPlan(consumed, { cwd: f.cwd, env: tagEnv });
-  for (const change of [{ notes: 'substituted' }, { manifest_sha: 'a'.repeat(64) }, { source_branch: 'main' }, { version: '9.0.0' }, { type: 'worker' }]) assert.throws(() => validateChannelPlan({ ...consumed, ...change }, { cwd: f.cwd, env: tagEnv }));
+  for (const change of [{ notes: 'substituted' }, { manifest_sha: 'a'.repeat(64) }, { source_branch: 'main' }, { version: '9.0.0' }, { type: 'cloudflare-worker' }]) assert.throws(() => validateChannelPlan({ ...consumed, ...change }, { cwd: f.cwd, env: tagEnv }));
   assert.throws(() => validateChannelPlan(consumed, { cwd: f.cwd, env: stableEnv }));
   await verifyRemotePlan({ ...consumed, tag_object_sha: api.tags.get(stable.tag) }, { token: 'fixture-token', fetchImpl: api.fetchImpl });
 });
@@ -119,7 +119,7 @@ test('image publication retains its digest in a partial receipt when combined Gi
 test('ecosystem policy and image changes do not reinterpret the semantic version', async t => {
   const f = fixture(t), plan = await f.plan(); assert.equal(artifactVersion(plan, 'python'), '1.1.0.dev1');
   assert.throws(() => deliveryPolicy({ type: 'npm', delivery: { preview: { dist_tag: 'latest' } } }, plan));
-  assert.throws(() => deliveryPolicy({ type: 'worker', delivery: { preview: { environment: 'production' }, stable: { environment: 'production' } } }, plan));
+  assert.throws(() => deliveryPolicy({ type: 'cloudflare-worker', delivery: { preview: { environment: 'production' }, stable: { environment: 'production' } } }, plan));
   assert.equal(compareVersions('1.1.0', '1.1.0-preview.9'), 1);
   assert.deepEqual(workerArgs({ directory: f.cwd, root: f.cwd, config: '', environment: 'test', dryRun: true }).slice(-3), ['--env', 'test', '--dry-run']);
   assert(imageArgs({ image: 'registry.example.test/app', context: '.', platforms: 'linux/amd64,linux/arm64', sourceSha: plan.source_sha, version: plan.version, output: 'image.tar' }).some(arg => arg.startsWith('type=oci,')));
@@ -143,7 +143,7 @@ test('Apple stable accepts the trigger tag and shared plan, with Developer ID an
   assert.throws(() => validateApplePlan({ ...plan, signingMode: 'ad-hoc' }, env));
 });
 test('one product plan delivers ordered Workers and retains earlier deployments on a later failure', async t => {
-  const f = fixture(t, { type: 'worker', delivery: { preview: { workers: [
+  const f = fixture(t, { type: 'cloudflare-worker', delivery: { preview: { workers: [
     { name: 'api', directory: 'app', environment: 'test' },
     { name: 'site', directory: 'app', environment: 'test' },
   ] }, stable: { workers: [
@@ -151,9 +151,21 @@ test('one product plan delivers ordered Workers and retains earlier deployments 
     { name: 'site', directory: 'app', environment: 'production' },
   ] } } });
   const plan = await f.plan(), api = remote(plan), file = resolve(f.cwd, '.git/receipt.json'), called = [];
-  await assert.rejects(deliver({ type: 'worker', ...f.save(plan), cwd: f.cwd, env: f.env, dryRun: false, token: 'fixture-token', receiptFile: file, fetchImpl: api.fetchImpl,
+  await assert.rejects(deliver({ type: 'cloudflare-worker', ...f.save(plan), cwd: f.cwd, env: f.env, dryRun: false, token: 'fixture-token', receiptFile: file, fetchImpl: api.fetchImpl,
     publishers: { worker: ({ name }) => { called.push(name); if (name === 'site') throw new Error('site deployment failed'); return { operations: [{ type: 'deploy', version_id: 'api-version' }] }; } },
   }), /site deployment failed/);
   assert.deepEqual(called, ['api', 'site']);
   const receipt = JSON.parse(readFileSync(file)); assert.equal(receipt.status, 'partial'); assert.equal(receipt.target.workers[0].operations[0].version_id, 'api-version');
+});
+test('tag-only distribution finishes in the release flow and retries without another publisher', async t => {
+  const f = fixture(t, { type: 'git' }), plan = await f.plan(), api = remote(plan);
+  const options = { paths: ['.release/app.json'], cwd: f.cwd, env: f.env, dryRun: false, token: 'fixture-token', receiptFile: resolve(f.cwd, '.git/tag-flow.json'), fetchImpl: api.fetchImpl };
+  const first = await channelAction(options); assert.equal(first.results[0].created, true); assert.equal(first.results[0].type, 'git');
+  const second = await channelAction(options); assert.equal(second.results[0].created, false); assert.equal(second.results[0].status, 'exists');
+  assert.equal(api.calls.filter(([method, path]) => method === 'POST' && path === '/git/refs').length, 1);
+});
+test('concrete delivery refuses tag-only units before opening a plan or contacting GitHub', async () => {
+  let calls = 0;
+  await assert.rejects(deliver({ type: 'git', planFile: 'not-a-publisher-plan', planHash: '', dryRun: false, fetchImpl: () => { calls++; } }), /handled by the release flow/);
+  assert.equal(calls, 0);
 });

@@ -26,13 +26,13 @@ export async function channelPlan({ cwd = process.cwd(), manifestPath, env = pro
   if (!plan.tag) return plan;
   if (!dryRun && !deferWrites) {
     await verifyBranchTip({ repository: plan.repository, branch: plan.source_branch, sourceSha }, { token, apiUrl: env.GITHUB_API_URL, fetchImpl });
-    // Main immediately continues with its publisher. Only release branch stable
-    // tags deliberately trigger a second run, using an explicit App/PAT token.
-    if (!preview) return createTag(plan, { token, apiUrl: env.GITHUB_API_URL, fetchImpl });
+    // Typed Preview continues with its configured Action; tag-only Preview
+    // completes here. Stable tags can invoke the configured downstream publisher.
+    if (!preview || unit.type === 'git') return createTag(plan, { token, apiUrl: env.GITHUB_API_URL, fetchImpl });
   }
   return plan;
 }
-export async function channelAction({ paths, cwd = process.cwd(), env = process.env, dryRun, token, receiptFile }) {
+export async function channelAction({ paths, cwd = process.cwd(), env = process.env, dryRun, token, receiptFile, fetchImpl = fetch }) {
   const results = [];
   for (const manifestPath of paths) {
     if (env.GITHUB_REF?.startsWith('refs/tags/')) {
@@ -40,14 +40,14 @@ export async function channelAction({ paths, cwd = process.cwd(), env = process.
       const { unit } = readUnit(cwd, source, manifestPath);
       if (!new RegExp(`^${unit.tag_prefix}\\d`).test(env.GITHUB_REF.slice(10))) continue;
     }
-    results.push(await channelPlan({ cwd, manifestPath, env, dryRun, token, deferWrites: true }));
+    results.push(await channelPlan({ cwd, manifestPath, env, dryRun, token, fetchImpl, deferWrites: true }));
   }
   if (!results.length) throw new Error('No matching release unit');
   // Plan and validate every selected unit before the first tag write.
   if (!dryRun && !env.GITHUB_REF?.startsWith('refs/tags/')) {
     const active = results.filter(plan => plan.tag);
-    for (const branch of new Set(active.map(plan => plan.source_branch))) await verifyBranchTip({ repository: env.GITHUB_REPOSITORY, branch, sourceSha: active.find(plan => plan.source_branch === branch).source_sha }, { token, apiUrl: env.GITHUB_API_URL });
-    for (let i = 0; i < results.length; i++) if (results[i].tag && results[i].channel === 'stable') results[i] = await createTag(results[i], { token, apiUrl: env.GITHUB_API_URL });
+    for (const branch of new Set(active.map(plan => plan.source_branch))) await verifyBranchTip({ repository: env.GITHUB_REPOSITORY, branch, sourceSha: active.find(plan => plan.source_branch === branch).source_sha }, { token, apiUrl: env.GITHUB_API_URL, fetchImpl });
+    for (let i = 0; i < results.length; i++) if (results[i].tag && (results[i].channel === 'stable' || results[i].type === 'git')) results[i] = await createTag(results[i], { token, apiUrl: env.GITHUB_API_URL, fetchImpl });
   }
   const file = resolve(receiptFile), directory = file + '.plans';
   mkdirSync(directory, { recursive: true });

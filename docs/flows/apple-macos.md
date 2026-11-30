@@ -4,8 +4,8 @@
 signed packages and publication gates. A product adapter supplies the actual
 macOS build, signing, notarization and distribution commands. The shared
 semantic engine supplies version decisions; this independent Action supplies
-the macOS release stages. See [release flow](release-flow.md) for composition
-and [version policy](versioning.md) for channel/version rules.
+the macOS release stages. See [release flow](../release-flow.md) for composition
+and [version policy](../versioning.md) for channel/version rules.
 
 ## Standard channel mode
 
@@ -28,6 +28,115 @@ the required tag itself. Preview creates its identity tag in the original run
 only after verified signed packages are ready. Neither channel rebuilds an
 existing signed candidate from changed bytes. Real signing/updater acceptance
 still requires a product run.
+
+## Standard workflow composition
+
+Declare one source unit with `type: apple`, its scoped paths/tag prefix and
+explicit `auto_on_main`/`auto_on_release` switches. The flow below configures the
+concrete Apple phases. The product supplies `scripts/check-release`, its local
+adapter and mapped settings/credentials. Choose the declared Preview signing
+policy; the example uses Developer ID. It does not enable paused unit switches.
+
+```yaml
+name: Release macOS
+on:
+  push:
+    branches: [main, release]
+    tags: ['desktop-v*', '!desktop-v*-preview.*']
+permissions:
+  contents: read
+concurrency:
+  group: macos-release
+  cancel-in-progress: false
+jobs:
+  checks:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: ./scripts/check-release
+  stable-tag:
+    needs: checks
+    if: github.ref == 'refs/heads/release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: popomore/github-actions/release@<full-commit-sha>
+        with:
+          mode: channels
+          manifest: .release/units/app.json
+          dry-run: 'false'
+          tag-token: ${{ secrets.RELEASE_TAG_TOKEN }}
+  plan:
+    needs: checks
+    if: github.ref != 'refs/heads/release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      source-sha: ${{ steps.plan.outputs.source-sha }}
+      branch: ${{ steps.plan.outputs.branch }}
+    steps:
+      - id: plan
+        uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+        with:
+          phase: plan
+          source-mode: channels
+          manifest: .release/units/app.json
+          profile: preview-stable
+          preview-signing: developer-id
+          settings: ${{ vars.MACOS_RELEASE_SETTINGS || '{}' }}
+  build:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: macos-15
+    environment: ${{ needs.plan.outputs.branch == 'main' && 'macos-preview' || 'macos-stable' }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+        with:
+          phase: build
+          source-mode: channels
+          manifest: .release/units/app.json
+          profile: preview-stable
+          preview-signing: developer-id
+          source-sha: ${{ needs.plan.outputs.source-sha }}
+          settings: ${{ vars.MACOS_RELEASE_SETTINGS || '{}' }}
+          credentials: ${{ secrets.MACOS_RELEASE_CREDENTIALS }}
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    environment: ${{ needs.plan.outputs.branch == 'main' && 'macos-preview' || 'macos-stable' }}
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+        with:
+          phase: publish
+          source-mode: channels
+          manifest: .release/units/app.json
+          profile: preview-stable
+          preview-signing: developer-id
+          source-sha: ${{ needs.plan.outputs.source-sha }}
+          settings: ${{ vars.MACOS_RELEASE_SETTINGS || '{}' }}
+          credentials: ${{ secrets.MACOS_RELEASE_CREDENTIALS }}
+```
+
+The JSON credentials object is a product-owned mapping, used only by the
+appropriate build/publish phase. Plan/build artifact operations also need the
+permissions supported by the caller's artifact service. PR checks belong to a
+separate read-only product CI workflow. The `stable-tag` job cannot also publish;
+the resulting Stable tag starts the plan/build/publish jobs with the saved plan.
 
 ## Legacy CI-dispatch compatibility
 
@@ -125,7 +234,7 @@ choice explicit and run all required checks before producing signed artifacts.
 
 ## Inputs and outputs
 
-The definitive schema is [`action.yml`](../apple-macos-release/action.yml).
+The definitive schema is [`action.yml`](../../apple-macos-release/action.yml).
 All phases use the same immutable Action SHA and matching configuration.
 
 | Inputs | Purpose |

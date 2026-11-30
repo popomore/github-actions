@@ -6,7 +6,7 @@ Use `apple-macos-release` and implement the local adapter contract rather than
 copying the orchestration. The adapter supplies `setup`, `plan` (legacy mode), `env`, `build`,
 `verify` and `publish` hooks. Keep application identities, minimum OS/architecture,
 signing credentials, updater formats, feeds and build-number allocation with the
-product. The [adapter guide](apple-macos-release.md#product-adapter) describes
+product. The [adapter guide](flows/apple-macos.md#product-adapter) describes
 the exact data exchanged with the shared Action.
 
 Retain the original plan and final signed bytes. An existing tag cannot be
@@ -24,8 +24,8 @@ and artifact lookup from the shared scripts. Platform signing policy is explicit
 in the Action; the macOS entry point declares Developer ID for stable artifacts.
 A new platform still needs its own signing/provisioning and publication checks.
 
-For assets, npm, Python, Rust, image, Worker and Git releases, use the existing typed
-Actions and source-owned delivery policies in [typed integration](typed-release.md).
+For assets, npm, Python, Rust, image and Cloudflare Worker releases, use the existing typed
+Actions and source-owned delivery policies in [typed integration](flows/semantic-release.md).
 Add product resource and consumer hooks there. A new ecosystem still needs its
 own validation and immutable publication implementation.
 

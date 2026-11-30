@@ -8,7 +8,7 @@ product workflow; see [release flow](release-flow.md).
 ## Standard channel mode
 
 New integrations use `mode: channels` with the fixed main Preview / release tag
-Stable contract. See [typed integration](typed-release.md) for the manifest,
+Stable contract. See [typed integration](flows/semantic-release.md) for the manifest,
 workflow, plan checksum outputs and concrete publishers. The remainder describes
 the explicit `legacy` compatibility mode; it is retained for existing consumers.
 
@@ -80,7 +80,7 @@ JSON list across units. `created`, `source-sha` and `receipt` report write statu
 the exact source and the local batch receipt path. The receipt binds each unit's
 plan to its source; it is not proof of artifact publication.
 
-For a signed macOS application, use the [independent macOS Action](apple-macos-release.md)
+For a signed macOS application, use the [independent macOS Action](flows/apple-macos.md)
 and its planner adapter. The generic tag-producing Action must exclude that
 unit so its tag is created only after the final signed packages are verified.
 

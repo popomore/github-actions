@@ -2,7 +2,6 @@ name: Release
 on:
   push:
     branches: [main, release]
-    tags: ['v*']
     paths: ['**', '!**/*.md']
   workflow_dispatch:
 permissions:
@@ -43,9 +42,3 @@ jobs:
           manifest: .release/units/github-actions.json
           dry-run: ${{ github.event_name != 'push' }}
           tag-token: ${{ secrets.RELEASE_TAG_TOKEN }}
-      - if: github.event_name == 'push' && github.ref != 'refs/heads/release' && steps.plan.outputs.release == 'true'
-        uses: ./release-git
-        with:
-          plan-file: ${{ steps.plan.outputs.plan-file }}
-          plan-sha256: ${{ steps.plan.outputs.plan-sha256 }}
-          dry-run: 'false'

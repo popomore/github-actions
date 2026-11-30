@@ -20,7 +20,7 @@ export function deliveryPolicy(unit, plan) {
   const channel = plan.channel === 'prerelease' ? 'preview' : 'stable';
   const policy = unit.delivery?.[channel];
   if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('Source unit must declare the delivery policy for this channel');
-  if (unit.type === 'worker') {
+  if (unit.type === 'cloudflare-worker') {
     const targets = workerTargets(policy), other = unit.delivery[channel === 'preview' ? 'stable' : 'preview'];
     if (other && targets.some(row => workerTargets(other).some(peer => peer.name === row.name && peer.environment === row.environment))) throw new Error('Worker preview and stable require distinct explicit environments');
   }
@@ -50,10 +50,11 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
   return result;
 }
 export async function deliver({ type, planFile, planHash, files: selectedFiles, buildReceipts, dryRun = true, token = '', gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
+  if (type === 'git') throw new Error('Tag-only distribution is handled by the release flow');
   const plan = readPlan(planFile, planHash), unit = validateChannelPlan(plan, { cwd, env, dryRun, type });
   const policy = deliveryPolicy(unit, plan);
   if (type === 'rust') rustPolicy(policy);
-  const workers = type === 'worker' ? workerTargets(policy).map(row => ({ ...row, directory: inside(cwd, row.directory), root: cwd, config: row.config ?? '', dryRun })) : [];
+  const workers = type === 'cloudflare-worker' ? workerTargets(policy).map(row => ({ ...row, directory: inside(cwd, row.directory), root: cwd, config: row.config ?? '', dryRun })) : [];
   workers.forEach(workerArgs);
   const imagePolicy = type === 'image' ? imageGitopsPolicy(policy.gitops, plan, policy.image) : null;
   if (!dryRun && imagePolicy?.enabled && !gitopsToken) throw new Error('Image GitOps requires its explicit token before publication');
@@ -117,15 +118,13 @@ export async function deliver({ type, planFile, planHash, files: selectedFiles, 
         value.target.gitops = await (publishers.gitops ?? updateImageGitops)({ policy: imagePolicy, plan, target: value.target, dryRun, api: !dryRun && imagePolicy.enabled ? githubGitopsApi(gitopsToken, { refUpdates: true }) : undefined });
         value.target.runtime_pending = true;
       }
-    } else if (type === 'worker') {
+    } else if (type === 'cloudflare-worker') {
       value.target = { workers: [] };
       for (const worker of workers) {
         const result = await (publishers.worker ?? releaseWorker)(worker);
         value.target.workers.push({ name: worker.name, ...result });
         published = !dryRun;
       }
-    } else if (type === 'git') {
-      value.target = { repository: plan.repository, tag: plan.tag, published: !dryRun };
     } else throw new Error('Use the Apple Action for signed package delivery');
     published = !dryRun;
     value.status = dryRun ? 'verified' : 'published';

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { GitHub } from './delivery/github.mjs';
 
 export const CONTRACT = 'main-preview-release-stable-v1';
-export const TYPES = ['assets', 'npm', 'python', 'rust', 'image', 'worker', 'apple', 'git'];
+export const TYPES = ['assets', 'npm', 'python', 'rust', 'image', 'cloudflare-worker', 'apple', 'git'];
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export function git(cwd, ...args) {
   try { return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd(); }

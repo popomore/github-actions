@@ -1,6 +1,9 @@
-# Typed release integration
+# Configure the semantic-release flow
 
-Start with the [standard flow](release-flow.md). Pin every external Action to a
+This guide is for a complete versioned release workflow. Configure the concrete
+Actions here; their operation/input/output references live in [Actions](../actions/README.md).
+
+Start with the [standard flow](../release-flow.md). Pin every external Action to a
 reviewed full SHA; the placeholders below are not released aliases.
 
 ## Unit and plan
@@ -41,7 +44,7 @@ Stable additionally checks the annotated plan and release ancestry.
 on:
   push:
     branches: [main, release]
-    tags: ['app-v*']
+    tags: ['app-v*', '!app-v*-preview.*']
   pull_request:
 permissions:
   contents: read
@@ -49,7 +52,23 @@ concurrency:
   group: release-app
   cancel-in-progress: false
 jobs:
+  validate-plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: popomore/github-actions/release@<full-commit-sha>
+        with:
+          mode: channels
+          manifest: .release/units/app.json
+          dry-run: 'true'
   release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -80,9 +99,8 @@ jobs:
           dry-run: 'false'
 ```
 
-Use separate read-only PR and privileged release jobs when validating forks.
-The illustrative job must not be run with secrets or a write token on untrusted
-code. Select the corresponding concrete Action explicitly; it rejects a plan
+The read-only PR job has no publication token. The release job only admits
+the trusted push sources and runs product checks before publication. Select the corresponding concrete Action explicitly; it rejects a plan
 for another type. The `files` input optionally supplies an exact JSON file list
 from the build; globs, duplicate names and workspace escapes are rejected.
 No publisher installs product dependencies, signing tools, buildx/login,
@@ -99,10 +117,10 @@ for existing helper compatibility; Action channel outputs are `preview` / `stabl
 | assets | `files`, optional `repository` and committed `notes_file`. Foreign public targets require `notes_file`; generated notes stay in the private/source plan. |
 | npm | `files` (one tgz), `package`, `registry` (HTTPS), `access`, `dist_tag`. Use a dedicated Preview dist-tag. |
 | python | `files` (wheel + sdist), `package`, `repository_url`, version-specific `index_json_url` supporting `{version}` substitution. |
-| rust | `distribution` (`assets` / `registry`), `cargo_manifest`, `package`, optional feature selection. Assets declare `targets`/`bins` and optional source-owned `finalize`; registry declares `registry`/`index_url`. See [Rust integration](rust-release.md). |
+| rust | `distribution` (`assets` / `registry`), `cargo_manifest`, `package`, optional feature selection. Assets declare `targets`/`bins` and optional source-owned `finalize`; registry declares `registry`/`index_url`. See [Rust integration](rust.md). |
 | image | `image` (explicit registry), `context`, optional `dockerfile`, `platforms`, `build_args`, `output`, `gitops`. Build args may substitute `{version}` and `{source_sha}`. |
-| worker | One `directory`/`environment` and optional `config`, or an ordered `workers` array of named targets with those fields. Preview and Stable environments must differ for each name. Use the product's locked `pnpm exec wrangler`. |
-| git | Empty channel policy is sufficient. |
+| cloudflare-worker | One `directory`/`environment` and optional `config`, or an ordered `workers` array of named targets with those fields. Preview and Stable environments must differ for each name. Use the product's locked `pnpm exec wrangler`. |
+
 
 A source-approved image `gitops` policy names `repository`, `branch`, `image`,
 `channels` (`prerelease` / `stable`) and exact `paths` with `occurrences` counts.
@@ -111,6 +129,18 @@ writer verifies whole trees, modes, commit parent and an atomic expected-base
 reference update; it never adds arbitrary configuration. Supply `gitops-token`
 separately. This capability does not grant permission to bypass a product's PR
 policy; organizations must explicitly approve its image-only scope.
+
+## Tag-only distribution
+
+A shared Action/script repository can set unit `type: git` and keep only its
+version/tag policy. The flow creates/verifies the immutable tag itself; omit
+`delivery` configuration, a concrete publisher, tag-consumer job and empty
+registry/deployment steps. Main directly creates its Preview identity tag;
+release creates its Stable tag. Both automatic switches still default to the
+product's explicit paused/enabled policy. The repository's own example keeps
+both false. A dedicated App/PAT is needed when a tag must trigger another
+workflow; tag-only flows can explicitly supply their workflow token to the tag
+writer with the necessary contents permission.
 
 ## Resource, consumer and acceptance hooks
 
