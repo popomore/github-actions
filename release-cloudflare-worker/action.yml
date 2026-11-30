@@ -7,8 +7,6 @@ inputs:
   plan-sha256:
     description: SHA-256 output from the original planner job.
     required: true
-  files:
-    description: Optional JSON array of explicit built files; defaults to the source delivery policy.
   dry-run:
     description: Validate without remote writes or resource hooks. Build tools must be installed by the product.
     default: 'true'
@@ -38,7 +36,6 @@ runs:
         RELEASE_TYPE: cloudflare-worker
         RELEASE_PLAN_FILE: ${{ inputs.plan-file }}
         RELEASE_PLAN_SHA256: ${{ inputs.plan-sha256 }}
-        RELEASE_FILES: ${{ inputs.files }}
         RELEASE_DRY_RUN: ${{ inputs.dry-run }}
         RELEASE_TOKEN: ${{ inputs.token }}
         RELEASE_RECEIPT_FILE: ${{ inputs.receipt-file }}
