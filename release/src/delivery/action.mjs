@@ -22,7 +22,7 @@ export function deliveryPolicy(unit, plan) {
   if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('Source unit must declare the delivery policy for this channel');
   if (unit.type === 'cloudflare-worker') {
     const targets = workerTargets(policy), other = unit.delivery[channel === 'preview' ? 'stable' : 'preview'];
-    if (other && targets.some(row => workerTargets(other).some(peer => peer.name === row.name && peer.environment === row.environment))) throw new Error('Worker preview and stable require distinct explicit environments');
+    if (other && targets.some(row => workerTargets(other).some(peer => resolve(peer.directory) === resolve(row.directory) && (peer.config ? resolve(peer.directory, peer.config) : '') === (row.config ? resolve(row.directory, row.config) : '') && peer.environment === row.environment))) throw new Error('Worker preview and stable require distinct explicit environments');
   }
   if (unit.type === 'npm' && (policy.dist_tag === 'latest' && channel === 'preview' || !policy.dist_tag)) throw new Error('Preview cannot update the npm latest channel');
   return policy;
@@ -58,7 +58,7 @@ export async function deliver({ type, planFile, planHash, files: selectedFiles, 
   workers.forEach(workerArgs);
   const imagePolicy = type === 'image' ? imageGitopsPolicy(policy.gitops, plan, policy.image) : null;
   if (!dryRun && imagePolicy?.enabled && !gitopsToken) throw new Error('Image GitOps requires its explicit token before publication');
-  const file = resolve(receiptFile), targetFile = file + '.target.json';
+  const file = resolve(receiptFile || resolve(env.RUNNER_TEMP || cwd, `release-${type}-${plan.unit}-${plan.source_sha}-${digest(plan.tag).slice(0, 16)}.json`)), targetFile = file + '.target.json';
   const value = { ...plan, artifact_version: artifactVersion(plan), status: 'verified', artifacts: [], target: {}, stages: [], dry_run: dryRun,
     workflow_sha: env.GITHUB_WORKFLOW_SHA ?? '', run_id: env.GITHUB_RUN_ID ?? '', run_attempt: env.GITHUB_RUN_ATTEMPT ?? '' };
   mkdirSync(dirname(file), { recursive: true });
@@ -73,7 +73,18 @@ export async function deliver({ type, planFile, planHash, files: selectedFiles, 
   try {
     if (!dryRun) {
       await verifyRemotePlan(plan, { token, apiUrl: env.GITHUB_API_URL, fetchImpl });
-      if (plan.channel === 'prerelease') await createTag(plan, { token, apiUrl: env.GITHUB_API_URL, fetchImpl });
+      if (plan.channel === 'prerelease') {
+        writeAttempted = true;
+        try {
+          const result = await createTag(plan, { token, apiUrl: env.GITHUB_API_URL, fetchImpl });
+          value.tag_write = { tag: plan.tag, status: result.status, created: result.created };
+          writeAttempted = result.created;
+        } catch (error) {
+          value.tag_write = error.tag_write ?? { tag: plan.tag, status: 'unknown' };
+          writeAttempted = !['not-created', 'rejected'].includes(value.tag_write.status);
+          throw error;
+        }
+      }
     }
     // Preparation belongs to the same product delivery (resources, migrations,
     // bindings, domains). Read-only validation never executes these hooks.
@@ -121,8 +132,14 @@ export async function deliver({ type, planFile, planHash, files: selectedFiles, 
     } else if (type === 'cloudflare-worker') {
       value.target = { workers: [] };
       for (const worker of workers) {
-        const result = await (publishers.worker ?? releaseWorker)(worker);
-        value.target.workers.push({ name: worker.name, ...result });
+        const attempt = { name: worker.name, environment: worker.environment, config: worker.config, status: 'pending' };
+        value.target.workers.push(attempt);
+        try {
+          Object.assign(attempt, await (publishers.worker ?? releaseWorker)(worker), { status: dryRun ? 'verified' : 'published' });
+        } catch (error) {
+          Object.assign(attempt, { status: dryRun ? 'failed' : 'unknown', ...(!dryRun ? { remote_outcome: 'unknown; inspect this Worker before retrying' } : {}) });
+          throw error;
+        }
         published = !dryRun;
       }
     } else throw new Error('Use the Apple Action for signed package delivery');
@@ -146,6 +163,6 @@ export async function main(env = process.env) {
   if (!['true', 'false'].includes(dryRun)) throw new Error('dry-run must be boolean');
   return deliver({ type: env.RELEASE_TYPE, planFile: env.RELEASE_PLAN_FILE, planHash: env.RELEASE_PLAN_SHA256,
     files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, buildReceipts: env.RELEASE_BUILD_RECEIPTS ? JSON.parse(env.RELEASE_BUILD_RECEIPTS) : undefined, dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
-    gitopsToken: env.RELEASE_GITOPS_TOKEN, receiptFile: env.RELEASE_RECEIPT_FILE || resolve(env.RUNNER_TEMP || process.cwd(), `release-${env.RELEASE_TYPE}.json`), env });
+    gitopsToken: env.RELEASE_GITOPS_TOKEN, receiptFile: env.RELEASE_RECEIPT_FILE, env });
 }
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1; });

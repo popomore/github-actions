@@ -182,6 +182,8 @@ export async function main(mode, env = process.env) {
       output({ release: plan.release, tag: plan.tag ?? '', version: plan.version ?? '', channel: plan.channel ?? '' }, env);
     } else if (mode === 'guard') {
       if (plan.contract === CONTRACT && plan.channel === 'stable') {
+        const access = await api('', env);
+        if (access.full_name !== env.GITHUB_REPOSITORY || access.permissions?.push !== true) throw new Error('Stable signing requires a token with push access to inspect draft candidates');
         // The stable trigger tag must already exist. A prior draft/published
         // candidate still prohibits a second signing build without retained bytes.
         for (let page = 1; ; page++) {

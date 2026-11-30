@@ -26,3 +26,6 @@ notarization and updater verification occur before final byte hashes are retaine
 Existing candidates without their original signed artifacts do not trigger an
 uncontrolled signing rebuild. Feed promotion, store submission and installed-app
 acceptance remain product operations with independent evidence.
+
+Stable signing checks repository push access before listing draft candidates.
+The build token must have that access; an unprovable draft lookup fails before signing.

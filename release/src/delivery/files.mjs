@@ -13,7 +13,16 @@ export function fileHash(path, algorithm = 'sha256', encoding = 'hex') {
 export function command(argv, options = {}) {
   const { raw = false, ...spawnOptions } = options;
   const result = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...spawnOptions });
-  if (result.error || result.status !== 0) throw new Error(`${basename(argv[0])} ${argv[1] ?? ''} failed (exit ${result.status ?? 'spawn'})`);
+  if (result.error || result.status !== 0) {
+    let diagnostic = [result.stderr, result.stdout, result.error?.message].filter(Boolean).map(String).join('\n');
+    for (const [key, value] of Object.entries({ ...process.env, ...spawnOptions.env })) {
+      if (/(?:token|password|secret|credential|(?:^|_)key$)/i.test(key) && typeof value === 'string' && value.length >= 4) diagnostic = diagnostic.replaceAll(value, '[REDACTED]');
+    }
+    diagnostic = diagnostic.replace(/(Bearer|Basic)\s+[^\s]+/gi, '$1 [REDACTED]')
+      .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/g, '$1[REDACTED]@')
+      .replace(/((?:token|password|secret|credential|api[_-]?key)\s*[=:]\s*)[^\s]+/gi, '$1[REDACTED]');
+    throw new Error(`${basename(argv[0])} ${argv[1] ?? ''} failed (exit ${result.status ?? 'spawn'})${diagnostic ? `\n${diagnostic.slice(-8192)}` : ''}`);
+  }
   return raw ? result.stdout : result.stdout.trim();
 }
 export function inside(root, path, { existing = true } = {}) {

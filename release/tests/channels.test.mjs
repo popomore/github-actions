@@ -119,7 +119,7 @@ test('image publication retains its digest in a partial receipt when combined Gi
 test('ecosystem policy and image changes do not reinterpret the semantic version', async t => {
   const f = fixture(t), plan = await f.plan(); assert.equal(artifactVersion(plan, 'python'), '1.1.0.dev1');
   assert.throws(() => deliveryPolicy({ type: 'npm', delivery: { preview: { dist_tag: 'latest' } } }, plan));
-  assert.throws(() => deliveryPolicy({ type: 'cloudflare-worker', delivery: { preview: { environment: 'production' }, stable: { environment: 'production' } } }, plan));
+  assert.throws(() => deliveryPolicy({ type: 'cloudflare-worker', delivery: { preview: { workers: [{ name: 'preview-api', directory: 'app', environment: 'production' }] }, stable: { workers: [{ name: 'stable-api', directory: 'app', environment: 'production' }] } } }, plan));
   assert.equal(compareVersions('1.1.0', '1.1.0-preview.9'), 1);
   assert.deepEqual(workerArgs({ directory: f.cwd, root: f.cwd, config: '', environment: 'test', dryRun: true }).slice(-3), ['--env', 'test', '--dry-run']);
   assert(imageArgs({ image: 'registry.example.test/app', context: '.', platforms: 'linux/amd64,linux/arm64', sourceSha: plan.source_sha, version: plan.version, output: 'image.tar' }).some(arg => arg.startsWith('type=oci,')));
@@ -156,6 +156,7 @@ test('one product plan delivers ordered Workers and retains earlier deployments 
   }), /site deployment failed/);
   assert.deepEqual(called, ['api', 'site']);
   const receipt = JSON.parse(readFileSync(file)); assert.equal(receipt.status, 'partial'); assert.equal(receipt.target.workers[0].operations[0].version_id, 'api-version');
+  assert.equal(receipt.target.workers[1].name, 'site'); assert.equal(receipt.target.workers[1].status, 'unknown'); assert.match(receipt.target.workers[1].remote_outcome, /inspect/);
 });
 test('tag-only distribution finishes in the release flow and retries without another publisher', async t => {
   const f = fixture(t, { type: 'git' }), plan = await f.plan(), api = remote(plan);
@@ -186,4 +187,52 @@ test('a Stable flow transports the commit SHA rather than its annotated tag obje
   assert.equal(result.source_sha, stable.source_sha);
   assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), new RegExp(`source-sha=${stable.source_sha}`));
   assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /unit-type=assets/);
+});
+
+test('Preview tag writes are retained after local validation fails and rejected writes stay distinct', async t => {
+  for (const mode of ['created', 'source-rejected', 'tag-rejected']) {
+    const f = fixture(t), plan = await f.plan(), api = remote(plan), file = resolve(f.cwd, '.git/failed.json');
+    const fetchImpl = (url, options = {}) => {
+      if (mode === 'source-rejected' && url.includes('/git/ref/heads/')) return new Response('{}', { status: 404 });
+      if (mode === 'tag-rejected' && options.method === 'POST' && url.endsWith('/git/tags')) return new Response('{}', { status: 403 });
+      return api.fetchImpl(url, options);
+    };
+    await assert.rejects(deliver({ type: 'assets', ...f.save(plan), files: ['missing-file'], cwd: f.cwd, env: f.env, dryRun: false, token: 'fixture-token', receiptFile: file, fetchImpl }));
+    const receipt = JSON.parse(readFileSync(file));
+    assert.equal(receipt.status, mode === 'created' ? 'partial' : 'failed');
+    if (mode === 'created') { assert.equal(receipt.tag_write.status, 'created'); assert.equal(receipt.tag_write.created, true); }
+    if (mode === 'tag-rejected') assert.equal(receipt.tag_write.status, 'not-created');
+    if (mode === 'source-rejected') assert.equal(receipt.tag_write, undefined);
+  }
+});
+test('default receipt and hook namespaces keep two units in one job independent', async t => {
+  const first = fixture(t), second = fixture(t), paths = [];
+  for (const [f, name] of [[first, 'app'], [second, 'other']]) {
+    f.unit.unit = name; f.unit.tag_prefix = `${name}-v`;
+    f.unit.delivery.preview.prepare = 'app/prepare.mjs';
+    writeFileSync(resolve(f.cwd, '.release/app.json'), JSON.stringify(f.unit));
+    writeFileSync(resolve(f.cwd, 'app/prepare.mjs'), "import {readFileSync,writeFileSync} from 'node:fs';const p=JSON.parse(readFileSync(process.env.RELEASE_PLAN));writeFileSync(process.env.RELEASE_HOOK_RECEIPT,JSON.stringify({schema:1,unit:p.unit,source_sha:p.source_sha,tag:p.tag,version:p.version,status:'prepared'}));\n");
+    const source = f.commit('fix(app): prepare resources'), env = { ...f.env, GITHUB_SHA: source, RUNNER_TEMP: first.cwd, GITHUB_OUTPUT: resolve(f.cwd, '.git/output') };
+    const plan = await f.plan({ env }), api = remote(plan);
+    await deliver({ type: 'assets', ...f.save(plan), cwd: f.cwd, env, dryRun: false, token: 'fixture-token', fetchImpl: api.fetchImpl, publishers: { assets: () => ({ published: true }) } });
+    const receipt = /^receipt=(.*)$/m.exec(readFileSync(env.GITHUB_OUTPUT, 'utf8'))[1]; paths.push(receipt);
+    assert.equal(JSON.parse(readFileSync(receipt)).unit, name);
+  }
+  assert.notEqual(paths[0], paths[1]);
+});
+test('image GitOps never replaces block or quoted scalar text masquerading as image fields', async t => {
+  const f = fixture(t), plan = { ...await f.plan(), type: 'image', channel: 'stable' }, image = 'registry.example.test/app';
+  const policy = imageGitopsPolicy({ repository: 'fixture/deploy', branch: 'main', image, paths: [{ path: 'deploy/app.yaml', occurrences: 1 }] }, plan, image);
+  const target = { image, published: true, digest: `sha256:${'d'.repeat(64)}`, image_ref: `${image}@sha256:${'d'.repeat(64)}` };
+  const prepare = text => prepareImageGitopsChange({ policy, plan, target, baseSha: 'a'.repeat(40), files: { 'deploy/app.yaml': text } });
+  for (const header of ['|', '>-', '|2-', '!text &example >+']) {
+    const literal = `data:\n  example: ${header}\n    image: ${image}:old\n`;
+    assert.throws(() => prepare(literal), /occurrence/);
+    const real = `spec:\n  image: '${image}:old' # actual field\n`, changed = prepare(literal + real).changes[0].content;
+    assert.ok(changed.startsWith(literal)); assert.ok(changed.includes(`image: '${target.image_ref}' # actual field`));
+  }
+  const quoted = `data:\n  example: "text\n    image: ${image}:old\n    end"\n`;
+  assert.throws(() => prepare(quoted), /occurrence/);
+  assert.ok(prepare(quoted + `image: ${image}:old\n`).changes[0].content.startsWith(quoted));
+  assert.throws(() => prepare(`data: {\n  image: ${image}:old\n}\n`), /occurrence/);
 });

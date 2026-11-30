@@ -36,7 +36,7 @@ export async function inspectRelease({ plan, token, repository, apiUrl, fetchImp
   if (!release.body?.includes(`<!-- release-delivery:${identity} -->`)) throw new Error('Existing release is not owned by this source/manifest identity');
   const files = await api.list(api.repo(`/releases/${release.id}/assets`));
   const manifest = files.find(file => file.name === 'release-manifest.json');
-  if (!manifest) { if (release.draft) return { exists: true, complete: false }; throw new Error('Published release has no distribution manifest'); }
+  if (!manifest || manifest.state === 'starter') { if (release.draft) return { exists: true, complete: false }; throw new Error('Published release has no distribution manifest'); }
   if (manifest.size > 1024 * 1024) throw new Error('Distribution manifest is too large');
   const bytes = Buffer.from(await (await readAsset(api, token, manifest, fetchImpl)).arrayBuffer());
   if (manifest.digest && manifest.digest !== `sha256:${sha256(bytes)}`) throw new Error('Distribution manifest digest mismatch');
@@ -70,7 +70,12 @@ export async function publishAssets({ plan, files, token, repository, notes = ''
   let remote = await api.list(api.repo(`/releases/${release.id}/assets`));
   if (remote.some(asset => !expected.some(file => file.name === asset.name))) throw new Error('Release contains unexpected assets');
   for (const file of expected) {
-    const old = remote.find(asset => asset.name === file.name);
+    let old = remote.find(asset => asset.name === file.name);
+    if (old?.state === 'starter') {
+      if (!release.draft) throw new Error('Published release contains an incomplete starter asset');
+      await api.request('DELETE', api.repo(`/releases/assets/${old.id}`));
+      old = undefined;
+    }
     if (old) {
       if (old.size !== file.size || await digest(old) !== file.sha256) throw new Error(`Release asset conflict: ${file.name}`);
       continue;

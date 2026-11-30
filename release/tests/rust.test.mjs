@@ -143,3 +143,10 @@ test('Cargo builtin crates.io and named registry indexes stay bound to the inspe
   const policy = rustPolicy({ ...base, registry: 'internal', index_url: 'https://registry.example.test/index/' });
   assert.equal(registryEnv(policy, {}).CARGO_REGISTRIES_INTERNAL_INDEX, 'sparse+https://registry.example.test/index/');
 });
+
+test('Rust accepts supported two-component WASI targets without weakening declared membership', () => {
+  const policy = { distribution: 'assets', cargo_manifest: 'Cargo.toml', package: 'fixture', targets: ['wasm32-wasip1'], bins: ['fixture'] };
+  assert.deepEqual(rustPolicy(policy).targets, ['wasm32-wasip1']);
+  assert.throws(() => rustPolicy({ ...policy, targets: ['wasm32-wasip1', 'wasm32-wasip1'] }));
+  assert.throws(() => rustPolicy({ ...policy, targets: ['../escape'] }));
+});

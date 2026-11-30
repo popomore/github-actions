@@ -53,11 +53,13 @@ export function publishNpm({ file, version, registry, access, distTag, dryRun, e
   httpsEndpoint(registry);
   if (metadata.name !== expectedName || metadata.version !== version || metadata.private) throw new Error('npm tarball identity differs from the release unit');
   if (/workspace:|catalog:/.test(JSON.stringify([metadata.dependencies, metadata.optionalDependencies, metadata.peerDependencies]))) throw new Error('Unresolved workspace/catalog dependency in npm tarball');
+  const scope = /^(@[^/]+)\//.exec(expectedName)?.[1];
+  const registryArgs = ['--registry', registry, ...(scope ? [`--${scope}:registry=${registry}`] : [])];
   const integrity = `sha512-${fileHash(file.path, 'sha512', 'base64')}`;
-  if (dryRun) { command(['npm', 'publish', file.path, '--dry-run', '--ignore-scripts', '--registry', registry, '--access', access, '--tag', distTag]); return { registry, integrity, published: false }; }
-  const read = () => spawnSync('npm', ['view', `${expectedName}@${version}`, 'dist.integrity', '--json', '--registry', registry], { encoding: 'utf8' });
+  if (dryRun) { command(['npm', 'publish', file.path, '--dry-run', '--ignore-scripts', ...registryArgs, '--access', access, '--tag', distTag]); return { registry, integrity, published: false }; }
+  const read = () => spawnSync('npm', ['view', `${expectedName}@${version}`, 'dist.integrity', '--json', ...registryArgs], { encoding: 'utf8' });
   const readChannel = () => {
-    const result = spawnSync('npm', ['view', expectedName, 'dist-tags', '--json', '--registry', registry], { encoding: 'utf8' });
+    const result = spawnSync('npm', ['view', expectedName, 'dist-tags', '--json', ...registryArgs], { encoding: 'utf8' });
     if (result.status === 0) return JSON.parse(result.stdout)[distTag];
     if (/E404/.test(result.stderr + result.stdout)) return undefined;
     throw new Error('Cannot inspect npm distribution tags; refusing to publish');
@@ -72,7 +74,7 @@ export function publishNpm({ file, version, registry, access, distTag, dryRun, e
   const current = readChannel();
   if (current && compareVersions(current, version) > 0) throw new Error('Refusing to replace a newer npm distribution tag');
   // No package lifecycle scripts execute after the exact tarball has been checked.
-  command(['npm', 'publish', file.path, '--ignore-scripts', '--registry', registry, '--access', access, '--tag', distTag]);
+  command(['npm', 'publish', file.path, '--ignore-scripts', ...registryArgs, '--access', access, '--tag', distTag]);
   remote = read();
   if (remote.status !== 0 || JSON.parse(remote.stdout) !== integrity || readChannel() !== version) throw new Error('npm publish is not yet verified; inspect the registry before retrying');
   return { registry, integrity, reused: false };

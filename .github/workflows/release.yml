@@ -9,6 +9,7 @@ permissions:
 concurrency:
   group: release-github-actions
   cancel-in-progress: false
+  queue: max
 jobs:
   release:
     runs-on: ubuntu-latest

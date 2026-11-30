@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, chmodSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, chmodSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { artifacts, command, fileHash } from '../src/delivery/files.mjs';
@@ -19,10 +19,10 @@ test('draft release resumes missing uploads, verifies all bytes and never overwr
     if (path.endsWith('/releases') && method === 'GET') return respond(release ? [release] : []);
     if (path.endsWith('/releases') && method === 'POST') { posts++; release = { ...JSON.parse(options.body), id: 1, upload_url: 'https://uploads.github.com/assets{?name}', html_url: 'https://github.com/fixture/source/releases/tag/fixture-v1.2.3' }; return respond(release); }
     if (path.endsWith('/assets') && method === 'GET') return respond(remote);
-    if (/\/releases\/assets\/\d+$/.test(path)) return new Response(payloads.get(Number(path.split('/').at(-1))));
+    if (/\/releases\/assets\/\d+$/.test(path)) { const assetId = Number(path.split('/').at(-1)); if (method === 'DELETE') { remote = remote.filter(a => a.id !== assetId); return new Response(null, { status: 204 }); } return new Response(payloads.get(assetId)); }
     if (path === '/assets' && method === 'POST') {
       const name = new URL(url).searchParams.get('name');
-      if (name === 'pkg.tgz' && failOnce) { failOnce = false; return respond({}, 503); }
+      if (name === 'pkg.tgz' && failOnce) { failOnce = false; remote.push({ id: ++id, name, size: 0, state: 'starter' }); return respond({}, 503); }
       const bytes = Buffer.isBuffer(options.body) ? options.body : Buffer.from(await options.body.arrayBuffer());
       const { sha256 } = await import('../src/delivery/files.mjs');
       remote.push({ id: ++id, name, size: bytes.length, digest: `sha256:${sha256(bytes)}` }); payloads.set(id, bytes); return respond({});
@@ -35,7 +35,7 @@ test('draft release resumes missing uploads, verifies all bytes and never overwr
     const plan = { schema: 1, unit: 'fixture', tag: 'fixture-v1.2.3', version: '1.2.3', channel: 'stable', source_sha: 'a'.repeat(40), manifest_sha: 'b'.repeat(64), repository: 'fixture/source' };
     const request = { plan, files: artifacts(['pkg.tgz'], f.root), repository: 'fixture/source', token: 'fixture-token', fetchImpl };
     await assert.rejects(publishAssets(request), /upload failed/);
-    assert.equal(remote.length, 1); assert.equal(patches, 0);
+    assert.equal(remote.length, 2); assert.equal(remote[1].state, 'starter'); assert.equal(patches, 0);
     const result = await publishAssets(request); assert.equal(result.draft, false); assert.equal(posts, 1); assert.equal(patches, 1);
     assert.equal((await inspectRelease(request)).complete, true);
     const saved = remote.find(file => file.name === 'pkg.tgz').digest;
@@ -62,7 +62,9 @@ test('npm retries verify requested channel and reject unresolved peers before pu
     const metadata = { name: '@fixture/pkg', version: '1.2.3' };
     const pack = value => { writeFileSync(join(f.root, 'package/package.json'), JSON.stringify(value)); command(['tar', '-czf', 'pkg.tgz', 'package'], { cwd: f.root }); return artifacts(['pkg.tgz'], f.root)[0]; };
     let file = pack(metadata);
-    writeFileSync(join(f.root, 'bin/npm'), `#!${process.execPath}\nconst fs=require('node:fs');const a=process.argv.slice(2);if(a[0]!=='view')process.exit(9);if(a.includes('dist.integrity'))console.log(JSON.stringify(process.env.FIXTURE_INTEGRITY));else console.log(JSON.stringify({latest:process.env.FIXTURE_CHANNEL}));\n`);
+    const config = join(f.root, 'npmrc'); writeFileSync(config, '@fixture:registry=https://other.example.invalid/\n');
+    assert.equal(command(['npm', 'config', 'get', '@fixture:registry', '--@fixture:registry=https://registry.npmjs.org', '--registry', 'https://registry.npmjs.org', '--userconfig', config]), 'https://registry.npmjs.org');
+    writeFileSync(join(f.root, 'bin/npm'), `#!${process.execPath}\nconst fs=require('node:fs');const a=process.argv.slice(2);if(!a.includes('--@fixture:registry=https://registry.npmjs.org'))process.exit(8);if(a[0]!=='view')process.exit(9);if(a.includes('dist.integrity'))console.log(JSON.stringify(process.env.FIXTURE_INTEGRITY));else console.log(JSON.stringify({latest:process.env.FIXTURE_CHANNEL}));\n`);
     chmodSync(join(f.root, 'bin/npm'), 0o755); process.env.PATH = `${join(f.root, 'bin')}:${previousPath}`;
     process.env.FIXTURE_INTEGRITY = `sha512-${fileHash(file.path, 'sha512', 'base64')}`;
     const request = { file, version: '1.2.3', expectedName: metadata.name, registry: 'https://registry.npmjs.org', access: 'public', distTag: 'latest', dryRun: false };
@@ -71,4 +73,11 @@ test('npm retries verify requested channel and reject unresolved peers before pu
     file = pack({ ...metadata, peerDependencies: { other: 'workspace:*' } });
     assert.throws(() => publishNpm({ ...request, file, dryRun: true }), /Unresolved workspace/);
   } finally { process.env.PATH = previousPath; delete process.env.FIXTURE_INTEGRITY; delete process.env.FIXTURE_CHANNEL; f.cleanup(); }
+});
+
+test('failed command diagnostics retain bounded stdout/stderr while redacting credentials', () => {
+  const secret = 'fixture-sensitive-value-123';
+  assert.throws(() => command([process.execPath, '-e', 'console.log("packing failed");console.error("registry rejected",process.env.FIXTURE_TOKEN);process.exit(7)'], { env: { ...process.env, FIXTURE_TOKEN: secret } }), error => {
+    assert.match(error.message, /packing failed/); assert.match(error.message, /registry rejected/); assert.ok(!error.message.includes(secret)); assert.match(error.message, /REDACTED/); return true;
+  });
 });

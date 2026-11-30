@@ -28,6 +28,7 @@ permissions:
 concurrency:
   group: macos-release
   cancel-in-progress: false
+  queue: max
 jobs:
   plan:
     runs-on: ubuntu-latest

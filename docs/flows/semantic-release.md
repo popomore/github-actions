@@ -57,6 +57,7 @@ permissions:
 concurrency:
   group: release-app
   cancel-in-progress: false
+  queue: max
 jobs:
   validate-plan:
     if: github.event_name == 'pull_request'
@@ -189,7 +190,9 @@ for existing helper compatibility; Action channel outputs are `preview` / `stabl
 
 A source-approved image `gitops` policy names `repository`, `branch`, `image`,
 `channels` (`prerelease` / `stable`) and exact `paths` with `occurrences` counts.
-Only existing image scalars in `deploy/**/*.yaml` or `.yml` are updated. The
+Only existing simple block-mapping image scalars in `deploy/**/*.yaml` or `.yml`
+are updated; scalar text and flow collections are excluded, and unsupported
+syntax fails before any commit. The
 writer verifies whole trees, modes, commit parent and an atomic expected-base
 reference update; it never adds arbitrary configuration. Supply `gitops-token`
 separately. This capability does not grant permission to bypass a product's PR
@@ -440,7 +443,9 @@ and generic `dist` upload with these two steps:
 For the delivery operation, replace the generic downloads/publisher with this
 phase; it checks out the original source and retrieves the same platform/signed
 artifacts from this run. Grant `contents: write` and `actions: read` to delivery;
-plan/build require `contents: read`, `actions: read` and artifact-service access.
+Apple build requires `contents: write` so its token can prove draft-candidate
+absence before signing; the guard rejects a token without push access. It also
+requires `actions: read` and artifact-service access.
 Use the same explicit manifest, profile, signing policy, settings and artifact
 names in every phase:
 
@@ -545,7 +550,9 @@ GitOps commit, Wrangler operation or callback exit code alone does not.
 Products must implement genuine observation in these scripts. The shared
 library verifies the receipt contract, not the truth of arbitrary product code.
 
-All Actions default to `dry-run: true`. Dry-run can build/pack/check files locally
+The assets/npm/Python/Rust/image/Cloudflare Worker Actions default to
+`dry-run: true`. Apple has no dry-run input; only admit its publish phase through
+the common trusted-push gates described above. Typed dry-run can build/pack/check files locally
 but cannot mutate remote resources, registries, Git references or runtime state.
 Receipts preserve exact file hashes, source, channel and target information;
 `partial` means remote inspection/recovery is still required. Registry/channel

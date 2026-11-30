@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { channelPlan } from '../src/channel-plan.mjs';
 import { digest } from '../src/contract.mjs';
-import { platformPlanFromFlow, validateFlowPlan } from '../src/apple-pipeline.mjs';
+import { platformPlanFromFlow, validateFlowPlan, main as appleMain } from '../src/apple-pipeline.mjs';
 
 async function fixture(t) {
   const cwd = mkdtempSync(resolve(tmpdir(), 'one-flow-')); t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -23,7 +23,7 @@ async function fixture(t) {
     SOURCE_SHA: source, RELEASE_BRANCH: 'main', CI_RUN_ID: '', RELEASE_PLAN: resolve(cwd, 'target/platform-plan.json'), RUNNER_TEMP: resolve(cwd, '.git/runner'), GITHUB_ENV: resolve(cwd, '.git/env') };
   const semantic = await channelPlan({ cwd, manifestPath: '.release/app.json', env, dryRun: true });
   const input = resolve(cwd, 'target/common-plan.json'), bytes = JSON.stringify(semantic, null, 2) + '\n'; writeFileSync(input, bytes);
-  return { cwd, env, semantic, input, hash: digest(bytes) };
+  return { cwd, env, git, semantic, input, hash: digest(bytes) };
 }
 test('Apple consumes the one flow plan without an engine and retains it across checkout cleanup', async t => {
   const f = await fixture(t), source = resolve(dirname(fileURLToPath(import.meta.url)), '../src'), isolated = resolve(f.cwd, '.git/no-engine');
@@ -46,4 +46,22 @@ test('Apple flow adoption rejects a substituted plan, wrong operation and a mism
   assert.throws(() => platformPlanFromFlow(f.semantic, f.env, ''), /checksum/);
   const cli = new URL('../src/apple-pipeline.mjs', import.meta.url).pathname;
   assert.throws(() => execFileSync(process.execPath, [cli, 'retain-input'], { cwd: f.cwd, stdio: 'pipe', env: { ...f.env, APPLE_FLOW_PLAN_FILE: f.input, APPLE_FLOW_PLAN_SHA256: '0'.repeat(64) } }));
+});
+
+test('Stable signing rejects invisible drafts and requires recovery of an existing candidate', async t => {
+  const f = await fixture(t), previous = process.cwd(), originalFetch = globalThis.fetch;
+  t.after(() => { process.chdir(previous); globalThis.fetch = originalFetch; });
+  const stable = await channelPlan({ cwd: f.cwd, manifestPath: '.release/app.json', env: { ...f.env, GITHUB_REF: 'refs/heads/release' }, dryRun: true });
+  f.git('update-ref', 'refs/remotes/origin/release', stable.source_sha);
+  f.git('-c', 'tag.gpgsign=false', 'tag', '-a', stable.tag, '-m', JSON.stringify(stable));
+  const env = { ...f.env, GITHUB_REF: `refs/tags/${stable.tag}`, RELEASE_BRANCH: 'release' };
+  process.chdir(f.cwd); writeFileSync(env.RELEASE_PLAN, JSON.stringify(platformPlanFromFlow(stable, env, f.hash)));
+  let push = false, lists = 0;
+  globalThis.fetch = async url => {
+    if (url.endsWith('/repos/fixture/app/')) return new Response(JSON.stringify({ full_name: 'fixture/app', permissions: { push } }));
+    if (url.includes('/releases?')) { lists++; return new Response(JSON.stringify([{ tag_name: stable.tag, draft: true }])); }
+    throw new Error(`Unexpected request ${url}`);
+  };
+  await assert.rejects(appleMain('guard', env), /push access/); assert.equal(lists, 0);
+  push = true; await assert.rejects(appleMain('guard', env), /original signed packages/); assert.equal(lists, 1);
 });

@@ -32,12 +32,48 @@ export function imageGitopsPolicy(value, plan, image) {
   return { ...value, channels, enabled: channels.includes(plan.channel) };
 }
 
+// Select only block-mapping lines outside scalar/flow content. Unsupported or
+// unterminated constructs fail closed; edits still use the exact scalar span.
+function imageFieldLines(content) {
+  const offsets = new Set(); let offset = 0, quote = '', flow = 0, blockIndent = null;
+  for (const raw of content.split('\n')) {
+    const line = raw.replace(/\r$/, ''), indent = /^ */.exec(line)[0].length;
+    if (blockIndent !== null) {
+      if (!line.trim() || indent > blockIndent) { offset += raw.length + 1; continue; }
+      blockIndent = null;
+    }
+    if (!quote && !flow) offsets.add(offset);
+    for (let i = 0; i < line.length; i++) {
+      const char = line[i];
+      if (quote) {
+        if (quote === '"' && char === '\\') { i++; continue; }
+        if (char === quote) {
+          if (quote === "'" && line[i + 1] === "'") i++;
+          else quote = '';
+        }
+        continue;
+      }
+      if (char === '#' && (i === 0 || /\s/.test(line[i - 1]))) break;
+      if ((char === '"' || char === "'") && (i === 0 || /[\s\[\]{},:?-]/.test(line[i - 1]))) { quote = char; continue; }
+      if (char === '[' || char === '{') flow++;
+      if (char === ']' || char === '}') { need(flow > 0, 'Ambiguous YAML flow content'); flow--; }
+      if (!flow && (char === '|' || char === '>') && (i === 0 || /\s/.test(line[i - 1]))
+          && /^(?:[1-9][+-]?|[+-][1-9]?)?\s*(?:#.*)?$/.test(line.slice(i + 1))) { blockIndent = indent; break; }
+    }
+    offset += raw.length + 1;
+  }
+  need(!quote && !flow, 'Unsupported or unterminated YAML scalar/flow content');
+  return offsets;
+}
+
 function replaceImages(content, binding, policy, reference) {
   let matches = 0;
+  const editable = imageFieldLines(content);
   // Preserve indentation, YAML anchors/aliases, quotes, comments and CRLF. Only
   // simple image scalars in the declared files are editable; ambiguity fails.
   const result = content.replace(/^( *(?:- +)?image: +(?:&[A-Za-z_][\w.-]* +)?)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"'#]+))( +#[^\r\n]*| *)(\r?)$/gm,
-    (line, prefix, double, single, plain, suffix, cr) => {
+    (line, prefix, double, single, plain, suffix, cr, offset) => {
+      if (!editable.has(offset)) return line;
       const current = double ?? single ?? plain;
       const names = [binding.image ?? policy.image, policy.image];
       const name = names.find(name => current === name || current.startsWith(`${name}:`) || current.startsWith(`${name}@`));

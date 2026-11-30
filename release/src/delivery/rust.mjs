@@ -14,7 +14,7 @@ export function rustPolicy(policy) {
   need(!(policy.all_features && (policy.features?.length || policy.no_default_features)), 'Choose all_features or explicit/default feature selection');
   if (policy.finalize !== undefined) sourcePath(policy.finalize);
   if (policy.distribution === 'assets') {
-    need(list(policy.targets, /^[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+){2,}$/) && list(policy.bins, /^[a-zA-Z0-9_][\w-]*$/), 'Rust assets require explicit unique targets and binaries');
+    need(list(policy.targets, /^[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+){1,}$/) && list(policy.bins, /^[a-zA-Z0-9_][\w-]*$/), 'Rust assets require explicit unique targets and binaries');
   } else {
     need(/^[a-z][a-z0-9_-]*$/.test(policy.registry ?? ''), 'Rust registry must be explicitly named');
     const url = new URL(policy.index_url);
