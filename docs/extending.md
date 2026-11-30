@@ -3,7 +3,7 @@
 ## Integrate another macOS product
 
 Use `apple-macos-release` and implement the local adapter contract rather than
-copying the orchestration. The adapter supplies `setup`, `plan`, `env`, `build`,
+copying the orchestration. The adapter supplies `setup`, `plan` (legacy mode), `env`, `build`,
 `verify` and `publish` hooks. Keep application identities, minimum OS/architecture,
 signing credentials, updater formats, feeds and build-number allocation with the
 product. The [adapter guide](apple-macos-release.md#product-adapter) describes
@@ -24,11 +24,10 @@ and artifact lookup from the shared scripts. Platform signing policy is explicit
 in the Action; the macOS entry point declares Developer ID for stable artifacts.
 A new platform still needs its own signing/provisioning and publication checks.
 
-For npm, Python, container or service releases, the existing `release` Action can
-own version/tag planning while your publisher validates the tagged source and
-publishes its own artifact. Keep version conversion, registry upload, image
-identity and deployment acceptance in that publisher. These are extension points,
-not additional built-in publishers.
+For assets, npm, Python, image, Worker and Git releases, use the existing typed
+Actions and source-owned delivery policies in [typed integration](typed-release.md).
+Add product resource and consumer hooks there. A new ecosystem still needs its
+own validation and immutable publication implementation.
 
 ## Reuse the helpers or maintain a fork
 

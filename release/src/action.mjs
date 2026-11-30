@@ -2,6 +2,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { planUnit, validateUnit, git } from './planner.mjs';
 import { createTag, verifyBranchTip } from './tags.mjs';
+import { channelAction } from './channel-plan.mjs';
 const input = (name, fallback = '') => process.env[`RELEASE_${name.toUpperCase().replaceAll('-', '_')}`] || fallback;
 try {
   const cwd = process.cwd(), sourceSha = process.env.GITHUB_SHA;
@@ -18,6 +19,13 @@ try {
   for (const name of excluded) if (!units.some(item => item.unit.unit === name)) throw new Error(`Unknown excluded unit: ${name}`);
   for (let i = 0; i < units.length; i++) for (let j = i + 1; j < units.length; j++)
     if (units[i].unit.unit === units[j].unit.unit || units[i].unit.tag_prefix.startsWith(units[j].unit.tag_prefix) || units[j].unit.tag_prefix.startsWith(units[i].unit.tag_prefix)) throw new Error('Release units require unique non-overlapping tag prefixes');
+  const mode = input('mode', 'legacy');
+  if (!['legacy', 'channels'].includes(mode)) throw new Error('Unsupported release mode');
+  if (mode === 'channels') {
+    await channelAction({ paths: units.filter(item => !excluded.includes(item.unit.unit)).map(item => item.path), dryRun: dryRun === 'true',
+      token: process.env.GITHUB_REF === 'refs/heads/release' ? input('tag-token') : input('token'),
+      receiptFile: input('receipt-file', resolve(process.env.RUNNER_TEMP || cwd, 'release-semantic.json')) });
+  } else {
   const automatic = process.env.GITHUB_EVENT_NAME === 'push';
   if (dryRun === 'false' && (!['push', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME) || process.env.GITHUB_REF_TYPE !== 'branch')) throw new Error('Tag writes require an approved branch workflow');
   const results = [];
@@ -46,4 +54,5 @@ try {
   writeFileSync(file, JSON.stringify(receipt, null, 2) + '\n');
   if (process.env.GITHUB_OUTPUT) for (const [name, value] of Object.entries({ tag: active.length === 1 ? active[0].tag : '', version: active.length === 1 ? active[0].version : '', tags: JSON.stringify(active.map(plan => plan.tag)), status: receipt.status, created: String(active.some(plan => plan.created)), 'source-sha': sourceSha, receipt: file })) appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
   console.log(JSON.stringify({ status: receipt.status, tags: active.map(plan => plan.tag), receipt: file }));
+  }
 } catch (error) { console.error(error.message); process.exitCode = 1; }

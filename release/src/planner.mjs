@@ -79,7 +79,7 @@ function recordedRelease(cwd, base, unit, preview) {
     if (saved.schema !== 1 || saved.versioning !== 'semantic-release' || saved.unit !== base.unit
         || saved.repository !== base.repository || saved.source_sha !== base.source_sha || saved.tag !== semanticTag || saved.version !== version
         || saved.channel !== (preview ? 'prerelease' : 'stable') || saved.manifest_path !== base.manifest_path
-        || saved.manifest_sha !== base.manifest_sha || typeof saved.notes !== 'string') throw new Error('Existing release tag has conflicting release provenance');
+        || saved.manifest_sha !== base.manifest_sha || (base.contract && (saved.contract !== base.contract || saved.source_branch !== base.source_branch || saved.type !== base.type)) || typeof saved.notes !== 'string') throw new Error('Existing release tag has conflicting release provenance');
     candidates.push(saved);
   }
   if (candidates.length > 1) throw new Error('Multiple release plans at the source; cannot recover a unique identity');
@@ -88,13 +88,18 @@ function recordedRelease(cwd, base, unit, preview) {
 
 // Core runs against a disposable local mirror. Its permission probe and fetches
 // cannot write to GitHub or the consumer checkout, including credential-free PRs.
-export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = git(cwd, 'rev-parse', 'HEAD'), repository, preview = false }) {
+export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = git(cwd, 'rev-parse', 'HEAD'), repository, preview = false, releaseChannel }) {
   if (!/^[a-f0-9]{40}$/.test(sourceSha) || git(cwd, 'rev-parse', 'HEAD') !== sourceSha) throw new Error('Checkout differs from source SHA');
   if (git(cwd, 'rev-parse', '--is-shallow-repository') !== 'false') throw new Error('Full Git history is required');
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '')) throw new Error('Invalid source repository');
   validateManifestPath(manifestPath);
   const bytes = execFileSync('git', ['show', `${sourceSha}:${manifestPath}`], { cwd });
-  const unit = validateUnit(JSON.parse(bytes));
+  let unit = validateUnit(JSON.parse(bytes));
+  if (releaseChannel !== undefined) {
+    if (!['preview', 'stable'].includes(releaseChannel)) throw new Error('Invalid release channel');
+    preview = releaseChannel === 'preview';
+    unit = { ...unit, branch: preview ? 'main' : 'release', ...(preview ? { prerelease: 'preview' } : {}) };
+  }
   if (preview && unit.prerelease !== 'preview') throw new Error('Unit does not declare a preview channel');
   const root = mkdtempSync(resolve(tmpdir(), 'semantic-release-plan-'));
   const mirror = resolve(root, 'origin.git'), work = resolve(root, 'work');
@@ -164,7 +169,7 @@ export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = 
       branches: preview ? [{ name: stable, channel: false }, { name: unit.branch, channel: 'preview', prerelease: 'preview' }] : [{ name: unit.branch, channel: false }],
       tagFormat: unit.tag_prefix + '${version}', plugins: [plugin] }, { cwd: work, env, stdout: quiet, stderr: quiet });
     const base = { schema: 1, unit: unit.unit, source_sha: sourceSha, repository, manifest_path: manifestPath,
-      manifest_sha: digest(bytes), versioning: 'semantic-release' };
+      manifest_sha: digest(bytes), versioning: 'semantic-release', ...(releaseChannel ? { contract: 'main-preview-release-stable-v1', source_branch: unit.branch, type: unit.type } : {}) };
     if (!result?.nextRelease) {
       const saved = recordedRelease(mirror, base, unit, preview);
       return saved ? { ...saved, ...base, status: 'exists', created: false } : { ...base, status: 'unchanged', tag: '', created: false };

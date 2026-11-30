@@ -5,6 +5,13 @@ It analyzes scoped commits and records versions and notes. Concrete builds and
 artifact publication belong to independent release Actions selected by the
 product workflow; see [release flow](release-flow.md).
 
+## Standard channel mode
+
+New integrations use `mode: channels` with the fixed main Preview / release tag
+Stable contract. See [typed integration](typed-release.md) for the manifest,
+workflow, plan checksum outputs and concrete publishers. The remainder describes
+the explicit `legacy` compatibility mode; it is retained for existing consumers.
+
 ## Use the Action
 
 Pin the Action to a full commit SHA. Replace `<full-commit-sha>` in this example.

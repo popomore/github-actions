@@ -1,6 +1,8 @@
 name: Apple macOS release
 description: Plan, retain signed packages, and publish one source-bound macOS release through a product adapter.
 inputs:
+  manifest:
+    description: Source-owned apple release unit. With source-mode channels, uses the shared main-preview/release-tag-stable plan.
   registry-url:
     description: npm registry for tool bootstrap and engine dependencies; defaults to the GitHub-hosted runner registry.
     default: https://registry.npmjs.org/
@@ -11,7 +13,7 @@ inputs:
     description: preview-only, preview-stable or maintenance.
     default: preview-only
   source-mode:
-    description: ci for a verified CI dispatch, or push for a main push checked by the build adapter.
+    description: channels with manifest for the standard; ci or push retains existing adapters.
     default: ci
   ci-workflow:
     description: Official CI workflow filename.
@@ -71,6 +73,8 @@ runs:
       env:
         APPLE_ROOT: ${{ github.action_path }}
         APPLE_PHASE: ${{ inputs.phase }}
+        APPLE_MANIFEST_PATH: ${{ inputs.manifest }}
+        APPLE_SOURCE_MODE_INPUT: ${{ inputs.source-mode }}
         APPLE_PROFILE: ${{ inputs.profile }}
         APPLE_PREVIEW_SIGNING: ${{ inputs.preview-signing }}
         APPLE_DIRECTORY: ${{ inputs.artifact-directory }}
@@ -79,10 +83,18 @@ runs:
         case "$APPLE_PHASE" in plan|build|publish) ;; *) exit 1 ;; esac
         case "$APPLE_PROFILE" in preview-only|preview-stable|maintenance) ;; *) exit 1 ;; esac
         case "$APPLE_PREVIEW_SIGNING" in ad-hoc|developer-id) ;; *) exit 1 ;; esac
+        case "$APPLE_SOURCE_MODE_INPUT" in ci|push|channels) ;; *) exit 1 ;; esac
+        [[ -z "$APPLE_MANIFEST_PATH" || "$APPLE_MANIFEST_PATH" =~ ^[a-zA-Z0-9_./-]+$ ]]
+        if [[ "$APPLE_SOURCE_MODE_INPUT" == channels ]]; then
+          [[ -n "$APPLE_MANIFEST_PATH" && -z "$APPLE_CI_RUN" ]]
+        else
+          [[ -z "$APPLE_MANIFEST_PATH" ]]
+        fi
         [[ -z "$APPLE_CI_RUN" || "$APPLE_CI_RUN" =~ ^[1-9][0-9]*$ ]]
         [[ "$APPLE_DIRECTORY" =~ ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$ ]]
         {
           printf 'APPLE_RELEASE_TOOLS=%s\n' "$APPLE_ROOT"
+          printf 'APPLE_MANIFEST=%s\nAPPLE_SOURCE_MODE=%s\n' "$APPLE_MANIFEST_PATH" "$APPLE_SOURCE_MODE_INPUT"
           printf 'APPLE_PROFILE=%s\nAPPLE_PREVIEW_SIGNING=%s\n' "$APPLE_PROFILE" "$APPLE_PREVIEW_SIGNING"
           printf 'APPLE_STABLE_SIGNING=developer-id\n'
           printf 'APPLE_ARTIFACT_DIRECTORY=%s\nRELEASE_ARTIFACTS=%s\n' "$APPLE_DIRECTORY" "$APPLE_DIRECTORY"
@@ -92,6 +104,7 @@ runs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ github.workflow_sha }}
+        fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
@@ -115,8 +128,12 @@ runs:
       env:
         APPLE_SHA: ${{ inputs.phase == 'plan' && steps.source.outputs.source-sha || inputs.source-sha }}
       run: |
-        printf 'SOURCE_SHA=%s\nRELEASE_BRANCH=%s\n' "$APPLE_SHA" "$GITHUB_REF_NAME" >> "$GITHUB_ENV"
-    - if: inputs.phase == 'plan' && inputs.install-engine == 'true'
+        release_branch="$GITHUB_REF_NAME"
+        if [[ "$APPLE_SOURCE_MODE" == channels ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then release_branch=main; else release_branch=release; fi
+        fi
+        printf 'SOURCE_SHA=%s\nRELEASE_BRANCH=%s\n' "$APPLE_SHA" "$release_branch" >> "$GITHUB_ENV"
+    - if: inputs.phase == 'plan' && (inputs.install-engine == 'true' || inputs.source-mode == 'channels')
       id: tooling
       shell: bash
       run: |
@@ -125,7 +142,7 @@ runs:
         import { relative, resolve } from 'node:path';
         appendFileSync(process.env.GITHUB_OUTPUT, `package-json=${relative(process.env.GITHUB_WORKSPACE, resolve(process.env.APPLE_RELEASE_TOOLS, '../package.json'))}\n`);
         JS
-    - if: inputs.phase == 'plan' && inputs.install-engine == 'true'
+    - if: inputs.phase == 'plan' && (inputs.install-engine == 'true' || inputs.source-mode == 'channels')
       uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
       env:
         npm_config_registry: ${{ inputs.registry-url }}
@@ -133,7 +150,7 @@ runs:
         version: '10.34.9'
         cache: false
         package_json_file: ${{ steps.tooling.outputs.package-json }}
-    - if: inputs.phase == 'plan' && inputs.install-engine == 'true'
+    - if: inputs.phase == 'plan' && (inputs.install-engine == 'true' || inputs.source-mode == 'channels')
       shell: bash
       env:
         npm_config_registry: ${{ inputs.registry-url }}
@@ -161,7 +178,12 @@ runs:
       with:
         name: ${{ inputs.plan-artifact }}
         path: target/release-plan
-    - if: inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true'
+    - if: inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true' && inputs.source-mode == 'channels'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: node "$APPLE_RELEASE_TOOLS/../release/src/apple-pipeline.mjs" channel-plan
+    - if: inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true' && inputs.source-mode != 'channels'
       uses: ./.github/actions/apple-macos-release
       env:
         GH_TOKEN: ${{ inputs.token }}
@@ -242,6 +264,11 @@ runs:
         if-no-files-found: error
         compression-level: 0
         retention-days: 90
+    - if: inputs.phase == 'publish' && inputs.source-mode == 'channels'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: node "$APPLE_RELEASE_TOOLS/../release/src/apple-pipeline.mjs" authorize
     - if: inputs.phase == 'publish'
       uses: ./.github/actions/apple-macos-release
       env:

@@ -12,7 +12,11 @@ pnpm test
 The layout separates entry points from implementation:
 
 ```text
-release/action.yml                  # Version/tag Action and its parameters
+release/action.yml                  # Shared channel plan / legacy tag entry
+release-*/action.yml                # Explicit typed delivery entry points
+release/src/contract.mjs             # Event, source, plan and channel contract
+release/src/channel-plan.mjs         # main Preview / release-tag Stable planning
+release/src/delivery/                # Publication, consumption and receipts
 apple-macos-release/action.yml      # macOS Action and its parameters/policy
 release/src/planner.mjs             # Scoped semantic-release planning
 release/src/tags.mjs                # Annotated tags and legacy projection

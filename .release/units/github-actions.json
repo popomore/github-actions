@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "unit": "github-actions",
-  "type": "assets",
+  "type": "git",
   "versioning": "semantic-release",
   "branch": "main",
   "tag_prefix": "v",
@@ -12,5 +12,10 @@
   ],
   "ignore": [
     "**/*.md"
-  ]
+  ],
+  "auto_on_release": false,
+  "delivery": {
+    "preview": {},
+    "stable": {}
+  }
 }

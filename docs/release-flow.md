@@ -1,69 +1,76 @@
-# Release flow and independent release Actions
+# Standard release flow
 
-semantic-release supplies the common flow for analyzing commits, deciding
-whether a release is needed, computing its version and generating notes. A
-product workflow composes that flow with a concrete release Action. The
-concrete Action owns the artifact's build, validation and publication rules.
+One semantic-release plan owns each unit's version, tag, channel and generated
+notes. Concrete release Actions combine publication with the product's required
+consumption steps. Build commands, platform identities, resources and business
+checks stay with the product.
 
-| Layer | Responsibility | Current entry point |
-| --- | --- | --- |
-| Semantic flow | Scoped commits, versions, notes and a source-bound plan. | Shared planner; `release` exposes version/tag automation. |
-| Concrete release | Package, sign, verify and publish one kind of product. | `apple-macos-release` for macOS; other publishers are external. |
-| Product integration | Application identities, build commands, credentials, feeds and build numbers. | The product's workflow and local adapter. |
-
-A release Action keeps its own parameters. Shared scripts can be reused across
-Actions without making the semantic flow depend on macOS, npm, PyPI, containers
-or a particular deployment target. A unit's `type` is descriptive metadata, not
-a switch that dispatches a publisher inside the semantic Action.
-
-## Compose the flow
-
-1. Validate the source and the product's admitted branch/CI.
-2. Analyze that source's scoped commits and save one version plan.
-3. Pass the planned identity into the concrete build and publication stages.
-4. Verify the final artifacts and publish through the concrete Action's rules.
-
-The GitHub workflow selects concrete Actions through explicit `uses` steps.
-This repository does not provide a dispatcher that discovers an Action from a
-unit type, and a dry-run does not publish a product.
-
-There are two existing integration forms:
-
-- **Tag-driven products:** `release` plans and creates the annotated tag. The
-  product's separate release Action or tag workflow builds and publishes the
-  package, image or service from that exact source.
-- **Signed macOS products:** the independent `apple-macos-release` Action has
-  `plan`, `build` and `publish` stages. Its product planner calls the common
-  semantic engine without tagging, saves the platform plan, and the publisher
-  creates/verifies the tag after the signed packages have been verified.
-
-Both forms share the version policy. Choose one tag owner per unit. Exclude a
-macOS unit from the generic tag producer; building twice or letting both create
-its tag would break the source/artifact contract. macOS signing, notarization,
-updater keys and distribution rules remain in the concrete Action and adapter.
-
-A future `apple-ios-release`, npm publisher or image publisher needs its own
-Action interface. It can reuse the same planner and source/receipt helpers;
-adding it does not require platform inputs in the common semantic flow.
-
-## Supported releases
-
-| Release or artifact | Current support |
+| Stage | Contract |
 | --- | --- |
-| Stable and Preview semantic tags | `release`; independent prefixes and paths for each unit. |
-| macOS downloads on GitHub Releases | `apple-macos-release` with a product publisher adapter. |
-| Signed Sparkle or Tauri updates | Product adapters in the macOS pipeline. The app retains its update key and feed rules. |
-| Maintenance releases | macOS `maintenance` profile; product publishers keep maintenance feeds separate. |
-| macOS TestFlight | A separate product job with App Store identities and provisioning; no built-in upload in this Action. |
-| npm, PyPI, container images, Workers or K3s | Version/tag planning is available; their publisher/deployer is outside this repository. |
-| iOS, iPadOS or watchOS | Not implemented. Their archive/export, signing, provisioning and platform upload need a separate Action. |
+| Source | Full history, exact source SHA, approved product checks. |
+| Plan | Scoped Conventional Commits and semantic-release; unchanged is a normal result. |
+| Build | Inject the plan's version, validate the final packages and preserve their digests. |
+| Deliver | Publish, prepare resources, update the declared consumer and record evidence in one typed flow. |
+| Accept | Verify the published identity and, for running products, the actual revision and business checks. |
 
-The tag Action does not publish artifacts. The macOS Action calls product
-adapters; it does not replace their build, signing or updater implementation.
+## Channels
 
-## Guides
+| Channel | Trigger | Version owner and delivery |
+| --- | --- | --- |
+| Preview | `push` to `main` | `release` with `mode: channels` computes `X.Y.Z-preview.N`; the same run builds and calls the concrete Action directly. |
+| Stable tag producer | `push` to `release` | The same core computes `X.Y.Z` and creates an annotated plan tag using an explicit App/PAT. This event does not publish products. |
+| Stable | The resulting `X.Y.Z` tag `push` | Load and verify the saved plan; build and deliver that exact source without calculating another version. |
 
-- [Semantic version/tag Action](release.md)
-- [macOS release Action and adapter](apple-macos-release.md)
-- [Version policy](versioning.md)
-- [Extension development](extending.md)
+Preview can create an immutable identity tag in the original main run. Its tag
+push is never a second Preview publisher. A workflow token suffices for this
+identity write; Stable tag production requires a dedicated token capable of
+starting the downstream tag workflow. `workflow_dispatch` and PRs are read-only
+planning in the standard. Checks run before any publication or tag production.
+
+Keep `auto_on_main` and `auto_on_release` explicit. `auto_on_release` defaults to
+false; neither migration nor an Action update enables paused channels. This
+repository's own Git distribution has both switches **false**.
+
+## Concrete Actions
+
+The workflow selects an explicit `uses` step, rather than a type dispatcher.
+All new delivery Actions require the original `plan-file` and `plan-sha256`.
+Targets and resource/consumer hooks come from the source unit's per-channel
+`delivery` policy. They do not generate versions.
+
+| Type / Action | Delivery and consumption |
+| --- | --- |
+| `assets` / `release-assets` | Exact GitHub Release files and a distribution manifest; optional source-owned consumer and verification scripts. Public cross-repository notes must be explicitly prepared. |
+| `npm` / `release-npm` | One packed tarball, exact package/version/integrity and explicit registry/access/dist-tag. Preview cannot update `latest`. |
+| `python` / `release-python` | Wheel and sdist, metadata/twine checks and exact index digests; Preview projects to PEP 440 `X.Y.Z.devN`. An assets-only Python project uses `release-assets`. |
+| `image` / `release-image` | Buildx, immutable source label and registry digest; source-approved image-only GitOps updates run inside the same Action. A committed image reference still needs runtime acceptance. |
+| `worker` / `release-worker` | Locked product Wrangler, distinct explicit environments, same-flow resource preparation, deployment evidence and optional runtime verification. |
+| `apple` / `apple-macos-release` | Shared semantic plan, retained signed packages, declared Preview signing and required Stable Developer ID policy and product updater/publication adapter. |
+| `git` / `release-git` | Verify or create the immutable source/plan tag; no empty registry/deployment job. |
+
+See [typed delivery inputs, policies and examples](typed-release.md). A successful
+registry upload or GitOps commit reports `published`. Only a source-owned runtime
+verification returning the matching identity, observed revision and passing
+business checks reports `deployed`. Failed or uncertain writes retain a
+`partial` receipt and require remote inspection before retrying.
+
+## Compatibility and limits
+
+The default `release` mode remains `legacy`. Existing tag-first producers and
+Apple `ci`/`push` adapters keep their current contracts until products explicitly
+migrate. New integrations use `channels`; old successful releases are historical
+evidence, not proof that consumers adopted this contract. Legacy timestamp
+updater projections and maintenance feeds remain in their existing adapters;
+plan their consumer compatibility before moving to the canonical channel mode.
+
+Product code owns data-resource creation/migration, bindings/routes/domains,
+actual consumer installation and business health. There is no universal script
+that can infer these operations from a storage product name. They belong to the
+corresponding release's preparation/consumption hooks. K3s platform, application
+configuration, Secret targets, DNS, gateway, monitoring and registry remain one
+GitOps consumer flow. General configuration changes still use reviewed PRs;
+the shared image-only writer requires an explicit approved source policy.
+
+iOS/archive provisioning, TestFlight/App Store submission, real signing,
+installed-client upgrades and live service acceptance are product responsibilities
+and are not verified by this repository's fixture tests.

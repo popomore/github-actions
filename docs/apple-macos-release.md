@@ -7,6 +7,33 @@ semantic engine supplies version decisions; this independent Action supplies
 the macOS release stages. See [release flow](release-flow.md) for composition
 and [version policy](versioning.md) for channel/version rules.
 
+## Standard channel mode
+
+Use `source-mode: channels`, a committed `manifest` with `type: apple`,
+an explicit product `preview-signing` policy, and the same manifest/settings in every phase.
+Trigger the product workflow on main pushes and stable semantic tags. A separate
+release-branch `release` / `mode: channels` producer creates stable tags; exclude
+the Apple unit from any legacy main tag producer. The shared Action itself calls
+the semantic planner on main and consumes the annotated plan for stable; the
+product adapter's `plan` phase is skipped. The retained Apple plan contains
+`semanticPlan` and is validated at build, verify and publish.
+
+Keep `plan`, `build`, `publish` jobs, original source-sha outputs and retained
+artifact names as shown below, replacing the CI dispatch inputs with
+`source-mode`, `manifest` and the explicit signing policy. The product's setup/
+build adapter must run its necessary checks on the selected main/tag source.
+Stable's trigger tag already exists before signing; guard rejects an existing
+release candidate/draft without original retained packages rather than rejecting
+the required tag itself. Preview creates its identity tag in the original run
+only after verified signed packages are ready. Neither channel rebuilds an
+existing signed candidate from changed bytes. Real signing/updater acceptance
+still requires a product run.
+
+## Legacy CI-dispatch compatibility
+
+The following example remains supported for current callers. It does not
+implement the new fixed trigger standard until migrated as described above.
+
 ## Workflow
 
 This example admits a successful push run of `ci.yml` and uses separate jobs

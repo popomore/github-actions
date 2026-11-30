@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, chmodSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { artifacts, command, fileHash } from '../src/delivery/files.mjs';
+import { publishNpm } from '../src/delivery/adapters.mjs';
+import { publishAssets, inspectRelease } from '../src/delivery/assets.mjs';
+function fixture() { const root = mkdtempSync(join(tmpdir(), 'release-assets-')); return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) }; }
+test('draft release resumes missing uploads, verifies all bytes and never overwrites conflicts', async () => {
+  const f = fixture();
+  let release, remote = [], id = 0, failOnce = true, patches = 0, posts = 0;
+  const payloads = new Map();
+  const respond = (data, status = 200) => new Response(JSON.stringify(data), { status });
+  const fetchImpl = async (url, options = {}) => {
+    const path = new URL(url).pathname, method = options.method ?? 'GET';
+    if (path === '/repos/fixture/distribution') return respond({ default_branch: 'public-main' });
+    if (path.endsWith('/releases/tags/fixture-v1.2.3')) return release && !release.draft ? respond(release) : respond({}, 404);
+    if (path.endsWith('/releases') && method === 'GET') return respond(release ? [release] : []);
+    if (path.endsWith('/releases') && method === 'POST') { posts++; release = { ...JSON.parse(options.body), id: 1, upload_url: 'https://uploads.github.com/assets{?name}', html_url: 'https://github.com/fixture/source/releases/tag/fixture-v1.2.3' }; return respond(release); }
+    if (path.endsWith('/assets') && method === 'GET') return respond(remote);
+    if (/\/releases\/assets\/\d+$/.test(path)) return new Response(payloads.get(Number(path.split('/').at(-1))));
+    if (path === '/assets' && method === 'POST') {
+      const name = new URL(url).searchParams.get('name');
+      if (name === 'pkg.tgz' && failOnce) { failOnce = false; return respond({}, 503); }
+      const bytes = Buffer.isBuffer(options.body) ? options.body : Buffer.from(await options.body.arrayBuffer());
+      const { sha256 } = await import('../src/delivery/files.mjs');
+      remote.push({ id: ++id, name, size: bytes.length, digest: `sha256:${sha256(bytes)}` }); payloads.set(id, bytes); return respond({});
+    }
+    if (path.endsWith('/releases/1') && method === 'PATCH') { patches++; release.draft = false; return respond(release); }
+    throw new Error(`Unexpected ${method} ${path}`);
+  };
+  try {
+    writeFileSync(join(f.root, 'pkg.tgz'), 'checked bytes');
+    const plan = { schema: 1, unit: 'fixture', tag: 'fixture-v1.2.3', version: '1.2.3', channel: 'stable', source_sha: 'a'.repeat(40), manifest_sha: 'b'.repeat(64), repository: 'fixture/source' };
+    const request = { plan, files: artifacts(['pkg.tgz'], f.root), repository: 'fixture/source', token: 'fixture-token', fetchImpl };
+    await assert.rejects(publishAssets(request), /upload failed/);
+    assert.equal(remote.length, 1); assert.equal(patches, 0);
+    const result = await publishAssets(request); assert.equal(result.draft, false); assert.equal(posts, 1); assert.equal(patches, 1);
+    assert.equal((await inspectRelease(request)).complete, true);
+    const saved = remote.find(file => file.name === 'pkg.tgz').digest;
+    remote.find(file => file.name === 'pkg.tgz').digest = `sha256:${'0'.repeat(64)}`;
+    await assert.rejects(inspectRelease(request), /digest mismatch/);
+    remote.find(file => file.name === 'pkg.tgz').digest = saved;
+    await publishAssets(request); assert.equal(posts, 1); assert.equal(patches, 1);
+    writeFileSync(join(f.root, 'pkg.tgz'), 'different bytes');
+    await assert.rejects(publishAssets({ ...request, files: artifacts(['pkg.tgz'], f.root) }), /conflict/);
+    release.body = 'manually created'; await assert.rejects(publishAssets(request), /not owned/);
+    release = undefined; remote = []; payloads.clear();
+    writeFileSync(join(f.root, 'pkg.tgz'), 'checked bytes');
+    await publishAssets({ ...request, plan: { ...plan, channel: 'qa' }, repository: 'fixture/distribution' });
+    assert.equal(release.target_commitish, 'public-main');
+    assert.equal(release.prerelease, true);
+    assert.ok(!release.body.includes(plan.source_sha));
+    assert.ok(!payloads.get(remote.find(file => file.name === 'release-manifest.json').id).toString().includes(plan.source_sha));
+  } finally { f.cleanup(); }
+});
+test('npm retries verify requested channel and reject unresolved peers before publication', () => {
+  const f = fixture(), previousPath = process.env.PATH;
+  try {
+    mkdirSync(join(f.root, 'package')); mkdirSync(join(f.root, 'bin'));
+    const metadata = { name: '@fixture/pkg', version: '1.2.3' };
+    const pack = value => { writeFileSync(join(f.root, 'package/package.json'), JSON.stringify(value)); command(['tar', '-czf', 'pkg.tgz', 'package'], { cwd: f.root }); return artifacts(['pkg.tgz'], f.root)[0]; };
+    let file = pack(metadata);
+    writeFileSync(join(f.root, 'bin/npm'), `#!${process.execPath}\nconst fs=require('node:fs');const a=process.argv.slice(2);if(a[0]!=='view')process.exit(9);if(a.includes('dist.integrity'))console.log(JSON.stringify(process.env.FIXTURE_INTEGRITY));else console.log(JSON.stringify({latest:process.env.FIXTURE_CHANNEL}));\n`);
+    chmodSync(join(f.root, 'bin/npm'), 0o755); process.env.PATH = `${join(f.root, 'bin')}:${previousPath}`;
+    process.env.FIXTURE_INTEGRITY = `sha512-${fileHash(file.path, 'sha512', 'base64')}`;
+    const request = { file, version: '1.2.3', expectedName: metadata.name, registry: 'https://registry.npmjs.org', access: 'public', distTag: 'latest', dryRun: false };
+    process.env.FIXTURE_CHANNEL = '2.0.0'; assert.throws(() => publishNpm(request), /distribution tag/);
+    process.env.FIXTURE_CHANNEL = '1.2.3'; assert.equal(publishNpm(request).reused, true);
+    file = pack({ ...metadata, peerDependencies: { other: 'workspace:*' } });
+    assert.throws(() => publishNpm({ ...request, file, dryRun: true }), /Unresolved workspace/);
+  } finally { process.env.PATH = previousPath; delete process.env.FIXTURE_INTEGRITY; delete process.env.FIXTURE_CHANNEL; f.cleanup(); }
+});

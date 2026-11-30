@@ -32,7 +32,7 @@ export async function createTag(plan, { token, apiUrl = 'https://api.github.com'
     if (ref.object?.type !== 'tag') throw new Error('Existing tag lacks the semantic-release plan');
     const object = await api(`/git/tags/${ref.object.sha}`);
     let saved; try { saved = JSON.parse(object.message); } catch { throw new Error('Existing tag has conflicting release metadata'); }
-    for (const key of ['unit', 'tag', 'version', 'channel', 'source_sha', 'repository', 'manifest_path', 'manifest_sha', 'notes', 'semantic_tag', 'semantic_version'])
+    for (const key of ['unit', 'tag', 'version', 'channel', 'source_sha', 'repository', 'manifest_path', 'manifest_sha', 'notes', 'semantic_tag', 'semantic_version', 'contract', 'source_branch', 'type'])
       if (saved[key] !== plan[key]) throw new Error(`Existing tag has conflicting ${key}`);
     if (saved.kind !== (compatibility ? 'semantic-release-compatibility' : 'semantic-release') || object.object?.type !== 'commit' || object.object.sha !== plan.source_sha) throw new Error('Existing tag points to a different source');
     return true;

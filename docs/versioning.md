@@ -11,12 +11,10 @@ within its introducing PR.
 
 The repository's own policy is
 [`.release/units/github-actions.json`](../.release/units/github-actions.json).
-`auto_on_main` is currently **false**: merging to main does not automatically
-create a version tag. Use the **Release tags** workflow to inspect its default
-dry-run, then explicitly dispatch with `dry-run: false` when releasing. This
-workflow creates the annotated version tag; it does not publish an npm package
-or automatically create a GitHub Release page. `package.json`'s `0.0.0` is
-development metadata, not a version counter to bump by hand.
+`auto_on_main` and `auto_on_release` are currently **false**. The **Release**
+workflow can inspect a read-only plan; automatic release enabling is a separate
+product decision. Git tags are the distribution endpoint, with no npm package
+or empty Release page. `package.json`'s `0.0.0` remains development metadata.
 
 ## Versions of products using the Actions
 
@@ -35,10 +33,12 @@ accumulated changes. Source version files remain development metadata; packaging
 injects the planned version into the build checkout. No version commit is pushed.
 
 Stable versions are `X.Y.Z`; declared Preview channels use `X.Y.Z-preview.N`.
-The generic tag Action respects `auto_on_main` on branch pushes and plans stable
-versions on explicit dispatch. Maintenance ranges and release promotion belong
-to the product's declared branch policy. Promote and backsync Apple release
-branches with reviewed merge commits and CI on the resulting SHA.
+In standard `channels` mode, main directly plans and delivers Preview; release
+pushes create Stable plan tags, and the resulting tag push delivers Stable.
+Manual dispatch is read-only. The default `legacy` mode retains previous tag
+producer and Apple CI-dispatch behavior until callers migrate. Maintenance
+feeds remain in those adapters. Promote/backsync release branches with reviewed
+merge commits and CI on the resulting SHA.
 
 A legacy updater may explicitly use `preview_tag_compatibility: "timestamp"`.
 Its adapter projects the canonical Preview version into its existing timestamp
