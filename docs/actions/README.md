@@ -24,8 +24,9 @@ assets/npm/Python/Rust/image/Cloudflare Worker entry points:
 | Input | Operation prerequisite |
 | --- | --- |
 | `plan-file`, `plan-sha256` | Exact plan bytes and checksum from the original planner job. Transfer the original file and checksum across jobs. |
+| `source-token` | Source repository provenance and Preview identity-tag credential; defaults to the workflow token, independent of the distribution target. |
 | `dry-run` | Defaults to true; no registry/Git/runtime writes or resource/consumer hooks. Local build/package validation can still run. |
-| `token` | Explicitly scoped GitHub credential for source/tag verification and applicable publication. |
+| `token` | Explicitly scoped GitHub credential for applicable distribution publication. |
 | `receipt-file` | Optional publication receipt path. |
 
 The Action reads operation settings from the validated plan's committed source

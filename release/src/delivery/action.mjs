@@ -49,7 +49,7 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
       || !Array.isArray(result.checks) || !result.checks.length || result.checks.some(row => typeof row.name !== 'string' || !row.name || row.passed !== true))) throw new Error('Runtime verification requires an observed revision and passing business checks');
   return result;
 }
-export async function deliver({ type, planFile, planHash, files: selectedFiles, buildReceipts, dryRun = true, token = '', gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
+export async function deliver({ type, planFile, planHash, files: selectedFiles, buildReceipts, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
   if (type === 'git') throw new Error('Tag-only distribution is handled by the release flow');
   const plan = readPlan(planFile, planHash), unit = validateChannelPlan(plan, { cwd, env, dryRun, type });
   const policy = deliveryPolicy(unit, plan);
@@ -72,11 +72,11 @@ export async function deliver({ type, planFile, planHash, files: selectedFiles, 
   };
   try {
     if (!dryRun) {
-      await verifyRemotePlan(plan, { token, apiUrl: env.GITHUB_API_URL, fetchImpl });
+      await verifyRemotePlan(plan, { token: sourceToken, apiUrl: env.GITHUB_API_URL, fetchImpl });
       if (plan.channel === 'prerelease') {
         writeAttempted = true;
         try {
-          const result = await createTag(plan, { token, apiUrl: env.GITHUB_API_URL, fetchImpl });
+          const result = await createTag(plan, { token: sourceToken, apiUrl: env.GITHUB_API_URL, fetchImpl });
           value.tag_write = { tag: plan.tag, status: result.status, created: result.created };
           writeAttempted = result.created;
         } catch (error) {
@@ -89,7 +89,7 @@ export async function deliver({ type, planFile, planHash, files: selectedFiles, 
     // Preparation belongs to the same product delivery (resources, migrations,
     // bindings, domains). Read-only validation never executes these hooks.
     hook('prepare');
-    if (!dryRun) await verifyRemotePlan(plan, { token, apiUrl: env.GITHUB_API_URL, fetchImpl });
+    if (!dryRun) await verifyRemotePlan(plan, { token: sourceToken, apiUrl: env.GITHUB_API_URL, fetchImpl });
     const names = selectedFiles ?? policy.files;
     const files = ['assets', 'npm', 'python'].includes(type) ? artifacts(names, cwd) : [];
     value.artifacts = files.map(({ path, ...entry }) => entry);
@@ -163,6 +163,6 @@ export async function main(env = process.env) {
   if (!['true', 'false'].includes(dryRun)) throw new Error('dry-run must be boolean');
   return deliver({ type: env.RELEASE_TYPE, planFile: env.RELEASE_PLAN_FILE, planHash: env.RELEASE_PLAN_SHA256,
     files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, buildReceipts: env.RELEASE_BUILD_RECEIPTS ? JSON.parse(env.RELEASE_BUILD_RECEIPTS) : undefined, dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
-    gitopsToken: env.RELEASE_GITOPS_TOKEN, receiptFile: env.RELEASE_RECEIPT_FILE, env });
+    sourceToken: env.RELEASE_SOURCE_TOKEN || env.RELEASE_TOKEN, gitopsToken: env.RELEASE_GITOPS_TOKEN, receiptFile: env.RELEASE_RECEIPT_FILE, env });
 }
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1; });

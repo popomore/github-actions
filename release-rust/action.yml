@@ -19,6 +19,9 @@ inputs:
   dry-run:
     description: Validate without remote writes or resource hooks. Build tools must be installed by the product.
     default: 'true'
+  source-token:
+    description: Source-repository credential for provenance and Preview identity tags; independent of distribution credentials.
+    default: ${{ github.token }}
   token:
     description: Explicitly scoped workflow token for provenance and GitHub publication.
     default: ${{ github.token }}
@@ -60,5 +63,6 @@ runs:
         RELEASE_PLAN_SHA256: ${{ inputs.plan-sha256 }}
         RELEASE_DRY_RUN: ${{ inputs.dry-run }}
         RELEASE_TOKEN: ${{ inputs.token }}
+        RELEASE_SOURCE_TOKEN: ${{ inputs.source-token }}
         RELEASE_RECEIPT_FILE: ${{ inputs.receipt-file }}
       run: node "$RELEASE_ACTION_ROOT/release/src/delivery/rust-action.mjs"

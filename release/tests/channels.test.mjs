@@ -236,3 +236,15 @@ test('image GitOps never replaces block or quoted scalar text masquerading as im
   assert.ok(prepare(quoted + `image: ${image}:old\n`).changes[0].content.startsWith(quoted));
   assert.throws(() => prepare(`data: {\n  image: ${image}:old\n}\n`), /occurrence/);
 });
+
+test('source provenance and Preview tags use their own credential before cross-repository publication', async t => {
+  const f = fixture(t, { delivery: { preview: { files: ['app/file'], repository: 'fixture/distribution', notes_file: 'app/public-notes.md' } } });
+  writeFileSync(resolve(f.cwd, 'app/public-notes.md'), 'Public installation notes');
+  const source = f.commit('docs(app): add public release notes'), env = { ...f.env, GITHUB_SHA: source };
+  const plan = await f.plan({ env }), api = remote(plan), file = resolve(f.cwd, '.git/receipt.json'); let published = false;
+  const result = await deliver({ type: 'assets', ...f.save(plan), cwd: f.cwd, env, dryRun: false, sourceToken: 'fixture-source-credential', token: 'fixture-distribution-credential', receiptFile: file,
+    fetchImpl: (url, options = {}) => { assert.equal(options.headers.Authorization, 'Bearer fixture-source-credential'); return api.fetchImpl(url, options); },
+    publishers: { assets: options => { assert.equal(options.repository, 'fixture/distribution'); assert.equal(options.token, 'fixture-distribution-credential'); assert.equal(options.notes, 'Public installation notes'); published = true; return { published: true }; } } });
+  assert.equal(result.status, 'published'); assert.equal(published, true); assert.equal(api.tags.size, 1);
+  const receipt = readFileSync(file, 'utf8'); assert.ok(!receipt.includes('fixture-source-credential')); assert.ok(!receipt.includes('fixture-distribution-credential'));
+});
