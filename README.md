@@ -35,7 +35,7 @@ flow or compute another version.
 | [`release-rust`](release-rust/action.yml) | Build a declared Cargo target or publish retained binaries/a registry crate. | [Rust](docs/actions/rust.md) |
 | [`release-image`](release-image/action.yml) | Build/publish an immutable image and its approved image-reference update. | [Image](docs/actions/image.md) |
 | [`release-cloudflare-worker`](release-cloudflare-worker/action.yml) | Deploy the configured Cloudflare Worker targets with the product's locked Wrangler. | [Cloudflare Worker](docs/actions/cloudflare-worker.md) |
-| [`apple-macos-release`](apple-macos-release/action.yml) | Adapt the common plan, build or publish signed macOS packages through a product adapter. | [macOS](docs/actions/apple-macos.md) |
+| [`release-apple-macos`](release-apple-macos/action.yml) | Adapt the common plan, build or publish signed macOS packages through a product adapter. | [macOS](docs/actions/apple-macos.md) |
 
 [Action contracts](docs/actions/README.md) describe common inputs and receipts.
 Full workflow examples, target configuration and Action composition belong in

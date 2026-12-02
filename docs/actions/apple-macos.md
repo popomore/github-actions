@@ -1,6 +1,6 @@
 # Apple macOS release phases
 
-Entry point: [`apple-macos-release/action.yml`](../../apple-macos-release/action.yml).
+Entry point: [`release-apple-macos/action.yml`](../../release-apple-macos/action.yml).
 Use one selected plan/build/publish phase through a product adapter. Configure
 the three jobs, channel inputs, signing credentials and update destinations in
 the [macOS Action configuration](../flows/semantic-release.md#macos-action-configuration).
@@ -29,3 +29,9 @@ acceptance remain product operations with independent evidence.
 
 Stable signing checks repository push access before listing draft candidates.
 The build token must have that access; an unprovable draft lookup fails before signing.
+
+The public entry point uses the same `release-` prefix as the other Actions.
+Older pinned SHAs expose `apple-macos-release`; select `release-apple-macos` when
+upgrading the Action reference. The product adapter path
+`.github/actions/apple-macos-release` and retained artifact names remain part
+of the existing product contract.

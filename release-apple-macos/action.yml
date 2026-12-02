@@ -1,4 +1,4 @@
-name: Apple macOS release
+name: Release Apple macOS
 description: Consume a unified release plan, retain signed macOS packages, and publish through a product adapter.
 inputs:
   plan-file:

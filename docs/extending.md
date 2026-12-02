@@ -2,7 +2,7 @@
 
 ## Integrate another macOS product
 
-Use `apple-macos-release` and implement the local adapter contract rather than
+Use `release-apple-macos` and implement the local adapter contract rather than
 copying the orchestration. The adapter supplies `setup`, `plan` (legacy mode), `env`, `build`,
 `verify` and `publish` hooks. Keep application identities, minimum OS/architecture,
 signing credentials, updater formats, feeds and build-number allocation with the

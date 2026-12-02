@@ -414,7 +414,7 @@ After the common source checkout and plan download, replace the build operation
 and generic `dist` upload with these two steps:
 
 ```yaml
-- uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+- uses: popomore/github-actions/release-apple-macos@<full-commit-sha>
   with:
     phase: plan
     source-mode: channels
@@ -426,7 +426,7 @@ and generic `dist` upload with these two steps:
     plan-artifact: apple-plan-app
     signed-artifact: apple-signed-app
     settings: ${{ vars.MACOS_RELEASE_SETTINGS || '{}' }}
-- uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+- uses: popomore/github-actions/release-apple-macos@<full-commit-sha>
   with:
     phase: build
     source-mode: channels
@@ -450,7 +450,7 @@ Use the same explicit manifest, profile, signing policy, settings and artifact
 names in every phase:
 
 ```yaml
-- uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+- uses: popomore/github-actions/release-apple-macos@<full-commit-sha>
   with:
     phase: publish
     source-mode: channels

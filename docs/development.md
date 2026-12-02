@@ -19,7 +19,7 @@ release/src/contract.mjs             # Event, source, plan and channel contract
 release/src/channel-plan.mjs         # main Preview / release-tag Stable planning
 release/src/delivery/                # Publication, consumption and receipts
 release-rust/action.yml             # Cargo build/publish phases and retained target artifacts
-apple-macos-release/action.yml      # macOS Action and its parameters/policy
+release-apple-macos/action.yml      # macOS Action and its parameters/policy
 release/src/planner.mjs             # Scoped semantic-release planning
 release/src/tags.mjs                # Annotated tags and legacy projection
 release/src/apple.mjs               # Shared configuration, receipts and recovery

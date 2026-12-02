@@ -41,7 +41,7 @@ jobs:
       branch: ${{ steps.plan.outputs.branch }}
     steps:
       - id: plan
-        uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+        uses: popomore/github-actions/release-apple-macos@<full-commit-sha>
         with:
           phase: plan
           profile: preview-stable
@@ -57,7 +57,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+      - uses: popomore/github-actions/release-apple-macos@<full-commit-sha>
         with:
           phase: build
           profile: preview-stable
@@ -78,7 +78,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+      - uses: popomore/github-actions/release-apple-macos@<full-commit-sha>
         with:
           phase: publish
           profile: preview-stable
@@ -100,7 +100,7 @@ choice explicit and run all required checks before producing signed artifacts.
 
 ## Inputs and outputs
 
-The definitive schema is [`action.yml`](../../apple-macos-release/action.yml).
+The definitive schema is [`action.yml`](../../release-apple-macos/action.yml).
 All phases use the same immutable Action SHA and matching configuration.
 
 | Inputs | Purpose |
