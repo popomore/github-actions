@@ -118,6 +118,33 @@ test('shared and unclassified inputs widen CI, and shared code selects both elig
   assert.deepEqual(f.push(unknown).release, ['desktop', 'web']);
 });
 
+test('relative CI config paths select every target when only the config changes', t => {
+  const f = fixture(t);
+  f.writeJson(ciConfig, {
+    schema: 1,
+    targets: { 'ubuntu-latest': ['**'], 'macos-15': ['desktop/**'] },
+  });
+  const after = f.commit('ci: update target rules');
+  const event = { before: f.initial, after, ref: 'refs/heads/main' };
+  for (const prefix of ['./', '././', './/']) {
+    assert.deepEqual(f.select('push', event, { ciConfig: prefix + ciConfig }).ci, both);
+  }
+});
+
+test('relative manifest paths select a release unit for current and pending manifest changes', t => {
+  const f = fixture(t);
+  const path = `${manifestDirectory}/web.json`;
+  const manifest = { manifest: `./${path}`, manifestDirectory: undefined };
+  f.write(path, readFileSync(join(f.cwd, path), 'utf8') + '\n');
+  const changed = f.commit('chore: update web manifest');
+  const ref = 'refs/heads/main';
+  assert.deepEqual(f.select('push', { before: f.initial, after: changed, ref }, manifest).release, ['web']);
+
+  f.write('README.md');
+  const docs = f.commit('docs: update readme');
+  assert.deepEqual(f.select('push', { before: changed, after: docs, ref }, manifest).release, ['web']);
+});
+
 test('release planning covers pending changes within or before a later push', t => {
   const f = fixture(t);
   f.write('web/app.txt');
@@ -191,6 +218,13 @@ test('the GitHub Action reads committed policy and emits JSON outputs for consum
 test('invalid committed policy and a mismatched checkout fail selection', t => {
   const f = fixture(t);
   assert.throws(() => f.select('workflow_dispatch', {}, { sourceSha: 'a'.repeat(40) }), /Checkout differs/);
+  for (const prefix of ['/', './.github/../']) {
+    assert.throws(() => f.select('workflow_dispatch', {}, { ciConfig: prefix + ciConfig }), /Invalid repository path/);
+    assert.throws(() => f.select('workflow_dispatch', {}, {
+      manifest: `${prefix}${manifestDirectory}/web.json`,
+      manifestDirectory: undefined,
+    }), /Invalid repository path/);
+  }
   f.writeJson(ciConfig, { schema: 1, targets: { linux: [] } });
   f.commit('test: invalid CI rule');
   assert.throws(() => f.select('workflow_dispatch', {}), /nonempty paths/);

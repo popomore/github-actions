@@ -5,6 +5,10 @@ const targetName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const emptySha = '0'.repeat(40);
 const pathDiff = ['--name-only', '--no-renames', '-z'];
 
+function stripLeadingDotSegments(path) {
+  return path.replace(/^(?:\.\/+)+/, '');
+}
+
 function eventDiff(cwd, eventName, event, sourceSha) {
   if (eventName === 'workflow_dispatch') return { reason: 'Manual run' };
   const pr = eventName === 'pull_request';
@@ -34,7 +38,7 @@ function ciTargets(config, configPath, paths) {
   }
   if (config.shared !== undefined && !Array.isArray(config.shared)) throw new Error('CI shared paths must be a list');
   const relevant = matchPaths(['**'], config.ignore);
-  const shared = matchPaths([configPath, ...(config.shared ?? [])]);
+  const shared = matchPaths([stripLeadingDotSegments(configPath), ...(config.shared ?? [])]);
   const targets = Object.entries(config.targets).map(([name, paths]) => {
     if (!targetName.test(name)) throw new Error(`Invalid CI target: ${name}`);
     return { name, matches: matchPaths(paths) };
@@ -88,8 +92,9 @@ function releaseTargets(cwd, checkout, eventName, event, units, paths) {
 
   const history = new Map();
   return eligible.filter(({ unit, path }) => {
+    const manifestPath = stripLeadingDotSegments(path);
     const matches = matchPaths(unit.paths ?? ['**'], unit.ignore);
-    if (paths.includes(path) || paths.some(matches)) return true;
+    if (paths.includes(manifestPath) || paths.some(matches)) return true;
     const base = releaseBase(cwd, checkout, unit);
     if (!history.has(base)) {
       const range = base ? `${base}..${checkout}` : checkout;
@@ -104,7 +109,7 @@ function releaseTargets(cwd, checkout, eventName, event, units, paths) {
       }
     }
     const changed = history.get(base);
-    if (!changed || changed.has(path)) return true;
+    if (!changed || changed.has(manifestPath)) return true;
     for (const file of changed) if (matches(file)) return true;
     return false;
   }).map(({ unit }) => unit.unit);
