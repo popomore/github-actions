@@ -1,5 +1,5 @@
 {
-  "$schema": "../change-scope/schema.json",
+  "$schema": "../change-scope/schema-v1.json",
   "schema": 1,
   "ignore": ["docs/**", "**/*.md", "LICENSE"],
   "shared": [".github/workflows/**", ".release/**", ".node-version", "package.json", "pnpm-lock.yaml"],
