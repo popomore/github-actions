@@ -68,6 +68,39 @@ test('the shipped action plans without credentials or consumer mutations', t => 
   assert.match(readFileSync(output, 'utf8'), /tags=\["app-v1.0.1"\]/);
   assert.equal(JSON.parse(readFileSync(receipt)).status, 'verified'); assert.equal(git('status', '--porcelain'), '');
 });
+test('PR planning uses the event base when the release branch advances', t => {
+  const { cwd, git, commit } = fixture(t);
+  const base = git('rev-parse', 'HEAD');
+  git('switch', '-c', 'feature');
+  commit('fix(app): preserve state');
+  git('switch', 'main'); git('merge', '--no-ff', 'feature', '-m', 'Merge feature');
+  const sha = git('rev-parse', 'HEAD');
+  git('reset', '--hard', base);
+  const advanced = commit('docs: advance release branch', 'other/file');
+  git('update-ref', 'refs/remotes/origin/main', advanced);
+  git('checkout', '--detach', sha);
+  const event = resolve(cwd, '.git/event.json'), receipt = resolve(cwd, '.git/receipt.json');
+  const env = { ...process.env, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_EVENT_PATH: event, RELEASE_DRY_RUN: 'true', RELEASE_MANIFEST_DIRECTORY: '.release', RELEASE_RECEIPT_FILE: receipt,
+    RELEASE_TAG_TOKEN: '', GH_TOKEN: '', GITHUB_TOKEN: '' };
+  const baseContext = { ref: 'main', sha: base, repo: { full_name: 'fixture/app' } };
+  writeFileSync(event, JSON.stringify({ pull_request: { base: baseContext } }));
+  execFileSync(process.execPath, [new URL('../src/action.mjs', import.meta.url).pathname], { cwd, env, stdio: 'pipe' });
+  assert.equal(JSON.parse(readFileSync(receipt)).status, 'verified');
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(git('rev-parse', '--is-shallow-repository'), 'false');
+  for (const invalid of [
+    { ...baseContext, sha: advanced },
+    { ...baseContext, sha: 'not-a-commit' },
+    { ...baseContext, ref: 'other' },
+    { ...baseContext, repo: { full_name: 'untrusted/app' } },
+    null,
+  ]) {
+    writeFileSync(event, JSON.stringify({ pull_request: { base: invalid } }));
+    assert.throws(() => execFileSync(process.execPath, [new URL('../src/action.mjs', import.meta.url).pathname], { cwd, env, stdio: 'pipe' }));
+  }
+  assert.equal(git('status', '--porcelain'), '');
+});
 test('a timestamp preview adapter retains installed-client discovery while core owns versions', async t => {
   const { cwd, git, commit, plan } = fixture(t);
   const file = resolve(cwd, '.release/app.json'), unit = JSON.parse(readFileSync(file));
