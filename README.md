@@ -35,12 +35,6 @@ For macOS, use the [three-stage workflow](docs/apple-macos-release.md#workflow)
 with the product's local adapter. The registry defaults to the GitHub-hosted
 runner's official npm registry; `registry-url` optionally overrides it.
 
-## Standalone tool
-
-Call [`create-macos-dmg`](scripts/create-macos-dmg) from an existing macOS
-packaging script to create a compressed disk image. See the
-[DMG usage and retry behavior](docs/extending.md#create-a-macos-disk-image).
-
 ## Documentation
 
 - [Release flow and supported releases](docs/release-flow.md)
