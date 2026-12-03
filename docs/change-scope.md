@@ -22,9 +22,9 @@ Commit a JSON file such as `.github/change-scope.json`:
 ```
 
 The [v1 JSON Schema](../change-scope/schema-v1.json) enables editor validation and
-completion. Replace `main` in the URL with the commit SHA used to pin the
-Action to use the schema from that revision. Match the filename version to
-the configuration version, such as `schema-v1.json` for `"schema": 1`.
+completion. The URL points to `main`, and the filename matches the configuration
+version. Publish new configuration versions at new filenames and keep the
+existing versioned URLs available.
 
 List each target's source and dependencies. Shared inputs and changes to the
 configuration itself select every CI target. A changed path outside the
