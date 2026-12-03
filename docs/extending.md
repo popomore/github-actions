@@ -15,6 +15,24 @@ publishers verify staged downloads before exposing a channel and refuse stale
 updates to Latest. Real signing, installed-app upgrades and platform acceptance
 remain separate validation from unit tests and green CI.
 
+## Create a macOS disk image
+
+Run `scripts/create-macos-dmg` from a pinned checkout or from the repository
+archive installed as a locked npm dependency. The tool uses Bash and macOS
+`hdiutil`. Prepare the source directory and a destination directory outside it.
+
+```sh
+node_modules/@popomore/github-actions/scripts/create-macos-dmg \
+  "$staged_volume" "$destination_dmg" "$volume_name"
+```
+
+The tool creates a compressed `UDZO` image. When `hdiutil create` reports
+`Resource busy`, it retries up to twice with delays of two and four seconds.
+Other errors return the original exit status immediately. It removes partial
+images and moves the completed image into the destination directory on success.
+Product scripts prepare the volume contents, sign and notarize artifacts, and
+verify the final package.
+
 ## Add a platform Action or another publisher
 
 Add a separately named entry point with its own parameters, such as a future

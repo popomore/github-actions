@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 3 || -z ${3:-} ]]; then
+  printf 'Usage: %s SOURCE_DIRECTORY OUTPUT_DMG VOLUME_NAME\n' "$0" >&2
+  exit 2
+fi
+
+source_directory=$1
+destination=$2
+volume_name=$3
+if [[ ! -d "$source_directory" ]]; then
+  printf 'Source directory does not exist: %s\n' "$source_directory" >&2
+  exit 2
+fi
+if [[ -z "$destination" || "$destination" == */ || -d "$destination" ]]; then
+  printf 'Expected a DMG file path: %s\n' "$destination" >&2
+  exit 2
+fi
+
+# Absolute paths also keep filenames beginning with a dash out of option parsing.
+[[ "$source_directory" == /* ]] || source_directory="$PWD/$source_directory"
+[[ "$destination" == /* ]] || destination="$PWD/$destination"
+staging=$(mktemp -d "$(dirname "$destination")/.macos-dmg.XXXXXX")
+trap 'rm -rf "$staging"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+image="$staging/image.dmg"
+
+max_attempts=3
+for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+  if message=$(LC_ALL=C hdiutil create -volname "$volume_name" -srcfolder "$source_directory" -format UDZO "$image" 2>&1); then
+    printf '%s\n' "$message"
+    mv -f "$image" "$destination"
+    exit 0
+  else
+    status=$?
+  fi
+  printf '%s\n' "$message" >&2
+  if [[ "$message" != *'hdiutil: create failed - Resource busy'* ]] || ((attempt == max_attempts)); then
+    exit "$status"
+  fi
+  printf 'Retrying disk image creation (attempt %d of %d).\n' "$((attempt + 1))" "$max_attempts" >&2
+  rm -f "$image"
+  sleep "$((attempt * 2))"
+done
