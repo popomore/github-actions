@@ -16,6 +16,8 @@ jobs:
         os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: '1.97.0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,10 +32,18 @@ jobs:
           version: '10.34.9'
           cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install the pinned Rust fixture toolchain
+        run: rustup toolchain install 1.97.0 --profile minimal
       - run: pnpm check
       - run: pnpm test
+      - name: Verify Python distribution metadata
+        run: |
+          python3 -m venv "$RUNNER_TEMP/release-python-check"
+          "$RUNNER_TEMP/release-python-check/bin/pip" install packaging==25.0
+          "$RUNNER_TEMP/release-python-check/bin/python" release/tests/test_release_python.py
       - name: Verify the release action without tag writes
         uses: ./release
         with:
+          mode: channels
           manifest: .release/units/github-actions.json
           dry-run: 'true'

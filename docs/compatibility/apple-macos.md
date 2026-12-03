@@ -1,11 +1,12 @@
-# macOS integration
+# Legacy Apple adapter compatibility
 
-`apple-macos-release` manages source verification, immutable plans, retained
-signed packages and publication gates. A product adapter supplies the actual
-macOS build, signing, notarization and distribution commands. The shared
-semantic engine supplies version decisions; this independent Action supplies
-the macOS release stages. See [release flow](release-flow.md) for composition
-and [version policy](versioning.md) for channel/version rules.
+This reference preserves the existing CI-dispatch/push API. New integration uses
+the [one semantic-release flow](../flows/semantic-release.md#macos-action-configuration)
+and its original plan; this is not an alternative standard flow.
+
+
+The following example remains supported for current callers. It does not
+implement the new fixed trigger standard until migrated in the unified flow.
 
 ## Workflow
 
@@ -27,6 +28,7 @@ permissions:
 concurrency:
   group: macos-release
   cancel-in-progress: false
+  queue: max
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -39,7 +41,7 @@ jobs:
       branch: ${{ steps.plan.outputs.branch }}
     steps:
       - id: plan
-        uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+        uses: popomore/github-actions/release-apple-macos@<full-commit-sha>
         with:
           phase: plan
           profile: preview-stable
@@ -55,7 +57,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+      - uses: popomore/github-actions/release-apple-macos@<full-commit-sha>
         with:
           phase: build
           profile: preview-stable
@@ -76,7 +78,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+      - uses: popomore/github-actions/release-apple-macos@<full-commit-sha>
         with:
           phase: publish
           profile: preview-stable
@@ -98,7 +100,7 @@ choice explicit and run all required checks before producing signed artifacts.
 
 ## Inputs and outputs
 
-The definitive schema is [`action.yml`](../apple-macos-release/action.yml).
+The definitive schema is [`action.yml`](../../release-apple-macos/action.yml).
 All phases use the same immutable Action SHA and matching configuration.
 
 | Inputs | Purpose |

@@ -32,18 +32,25 @@ export async function createTag(plan, { token, apiUrl = 'https://api.github.com'
     if (ref.object?.type !== 'tag') throw new Error('Existing tag lacks the semantic-release plan');
     const object = await api(`/git/tags/${ref.object.sha}`);
     let saved; try { saved = JSON.parse(object.message); } catch { throw new Error('Existing tag has conflicting release metadata'); }
-    for (const key of ['unit', 'tag', 'version', 'channel', 'source_sha', 'repository', 'manifest_path', 'manifest_sha', 'notes', 'semantic_tag', 'semantic_version'])
+    for (const key of ['unit', 'tag', 'version', 'channel', 'source_sha', 'repository', 'manifest_path', 'manifest_sha', 'notes', 'semantic_tag', 'semantic_version', 'contract', 'source_branch', 'type'])
       if (saved[key] !== plan[key]) throw new Error(`Existing tag has conflicting ${key}`);
     if (saved.kind !== (compatibility ? 'semantic-release-compatibility' : 'semantic-release') || object.object?.type !== 'commit' || object.object.sha !== plan.source_sha) throw new Error('Existing tag points to a different source');
     return true;
   };
-  if (await inspect()) return { ...plan, status: 'exists', created: false };
-  const tag = await api('/git/tags', 'POST', { tag: plan.tag, message: JSON.stringify({ ...plan, kind: compatibility ? 'semantic-release-compatibility' : 'semantic-release' }), object: plan.source_sha, type: 'commit' });
-  let created = false;
-  try { await api('/git/refs', 'POST', { ref: `refs/tags/${plan.tag}`, sha: tag.sha }); created = true; }
-  catch (error) { if (error.status !== 422 || !await inspect()) throw error; }
-  if (!await inspect()) throw new Error('Created tag could not be verified');
-  return { ...plan, status: created ? 'created' : 'exists', created };
+  let created = false, refAttempted = false;
+  try {
+    if (await inspect()) return { ...plan, status: 'exists', created: false };
+    const tag = await api('/git/tags', 'POST', { tag: plan.tag, message: JSON.stringify({ ...plan, kind: compatibility ? 'semantic-release-compatibility' : 'semantic-release' }), object: plan.source_sha, type: 'commit' });
+
+    refAttempted = true;
+    try { await api('/git/refs', 'POST', { ref: `refs/tags/${plan.tag}`, sha: tag.sha }); created = true; }
+    catch (error) { if (error.status !== 422 || !await inspect()) throw error; }
+    if (!await inspect()) throw new Error('Created tag could not be verified');
+    return { ...plan, status: created ? 'created' : 'exists', created };
+  } catch (error) {
+    error.tag_write = { tag: plan.tag, status: created ? 'created' : !refAttempted ? 'not-created' : error.status >= 400 && error.status < 500 ? 'rejected' : 'unknown', created };
+    throw error;
+  }
 }
 
 export async function verifyBranchTip({ repository, branch, sourceSha }, { token, apiUrl = 'https://api.github.com', fetchImpl = fetch }) {

@@ -1,0 +1,68 @@
+name: Release Rust
+description: Deliver one source-bound Rust binary or crate release, including its configured preparation, consumption and verification.
+inputs:
+  phase:
+    description: build a declared binary target, or publish assets/registry. Product installs its locked Rust toolchain and injects the semantic version first.
+    default: publish
+  target:
+    description: Explicit source-declared Cargo target for the build phase.
+  artifact-directory:
+    description: Dedicated workspace-relative build output directory; defaults to dist/rust/<target>.
+  build-receipts:
+    description: JSON list of file/sha256 pairs from the original Rust build jobs, required for assets publication.
+  plan-file:
+    description: Exact channel plan produced by release mode channels.
+    required: true
+  plan-sha256:
+    description: SHA-256 output from the original planner job.
+    required: true
+  dry-run:
+    description: Validate without remote writes or resource hooks. Build tools must be installed by the product.
+    default: 'true'
+  source-token:
+    description: Source-repository credential for provenance and Preview identity tags; independent of distribution credentials.
+    default: ${{ github.token }}
+  token:
+    description: Explicitly scoped workflow token for provenance and GitHub publication.
+    default: ${{ github.token }}
+  receipt-file:
+    description: Optional publication receipt path; build receipts stay in the artifact directory.
+outputs:
+  build-receipt:
+    description: Original target build receipt; transfer with its files.
+    value: ${{ steps.delivery.outputs.build-receipt }}
+  build-sha256:
+    description: Original build receipt checksum; pass through the build job output.
+    value: ${{ steps.delivery.outputs.build-sha256 }}
+  files:
+    description: Exact built binary file list.
+    value: ${{ steps.delivery.outputs.files }}
+  status:
+    description: built, verified, published, deployed, partial or failed; runtime acceptance is separate.
+    value: ${{ steps.delivery.outputs.status }}
+  receipt:
+    description: Delivery and runtime evidence receipt file.
+    value: ${{ steps.delivery.outputs.receipt }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '26.13.0'
+        package-manager-cache: false
+    - id: delivery
+      shell: bash
+      env:
+        RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
+        RELEASE_TYPE: rust
+        RELEASE_PHASE: ${{ inputs.phase }}
+        RELEASE_RUST_TARGET: ${{ inputs.target }}
+        RELEASE_ARTIFACT_DIRECTORY: ${{ inputs.artifact-directory }}
+        RELEASE_BUILD_RECEIPTS: ${{ inputs.build-receipts }}
+        RELEASE_PLAN_FILE: ${{ inputs.plan-file }}
+        RELEASE_PLAN_SHA256: ${{ inputs.plan-sha256 }}
+        RELEASE_DRY_RUN: ${{ inputs.dry-run }}
+        RELEASE_TOKEN: ${{ inputs.token }}
+        RELEASE_SOURCE_TOKEN: ${{ inputs.source-token }}
+        RELEASE_RECEIPT_FILE: ${{ inputs.receipt-file }}
+      run: node "$RELEASE_ACTION_ROOT/release/src/delivery/rust-action.mjs"

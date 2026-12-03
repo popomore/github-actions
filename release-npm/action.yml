@@ -1,0 +1,49 @@
+name: Release npm
+description: Deliver one source-bound npm release, including its configured preparation, consumption and verification.
+inputs:
+  plan-file:
+    description: Exact channel plan produced by release mode channels.
+    required: true
+  plan-sha256:
+    description: SHA-256 output from the original planner job.
+    required: true
+  files:
+    description: Optional JSON array of explicit built files; defaults to the source delivery policy.
+  dry-run:
+    description: Validate without remote writes or resource hooks. Build tools must be installed by the product.
+    default: 'true'
+  source-token:
+    description: Source-repository credential for provenance and Preview identity tags; independent of distribution credentials.
+    default: ${{ github.token }}
+  token:
+    description: Explicitly scoped workflow token for provenance and GitHub publication.
+    default: ${{ github.token }}
+  receipt-file:
+    description: Optional output receipt path.
+outputs:
+  status:
+    description: verified, published, deployed, partial or failed; runtime acceptance is separate.
+    value: ${{ steps.delivery.outputs.status }}
+  receipt:
+    description: Delivery and runtime evidence receipt file.
+    value: ${{ steps.delivery.outputs.receipt }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '26.13.0'
+        package-manager-cache: false
+    - id: delivery
+      shell: bash
+      env:
+        RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
+        RELEASE_TYPE: npm
+        RELEASE_PLAN_FILE: ${{ inputs.plan-file }}
+        RELEASE_PLAN_SHA256: ${{ inputs.plan-sha256 }}
+        RELEASE_FILES: ${{ inputs.files }}
+        RELEASE_DRY_RUN: ${{ inputs.dry-run }}
+        RELEASE_TOKEN: ${{ inputs.token }}
+        RELEASE_SOURCE_TOKEN: ${{ inputs.source-token }}
+        RELEASE_RECEIPT_FILE: ${{ inputs.receipt-file }}
+      run: node "$RELEASE_ACTION_ROOT/release/src/delivery/action.mjs"
