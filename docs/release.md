@@ -79,7 +79,7 @@ unit so its tag is created only after the final signed packages are verified.
 
 ## Registry
 
-Both Actions expose `registry-url`, defaulting to
+`release` and `apple-macos-release` expose `registry-url`, defaulting to
 `https://registry.npmjs.org/`, matching GitHub-hosted runners. Omit it when using
 that default. A self-hosted runner can explicitly override it:
 

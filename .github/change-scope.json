@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "ignore": ["docs/**", "**/*.md", "LICENSE"],
+  "shared": [".github/workflows/**", ".release/**", ".node-version", "package.json", "pnpm-lock.yaml"],
+  "targets": {
+    "ubuntu-latest": ["change-scope/**", "release/**", "apple-macos-release/**", "scripts/**"],
+    "macos-15": [
+      "apple-macos-release/**",
+      "release/action.yml",
+      "release/src/**",
+      "release/tests/apple*.test.mjs",
+      "release/tests/create-macos-dmg.test.mjs",
+      "scripts/create-macos-dmg"
+    ]
+  }
+}

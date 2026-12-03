@@ -1,0 +1,71 @@
+import { execFileSync } from 'node:child_process';
+
+export function git(cwd, ...args) {
+  try { return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd(); }
+  catch { throw new Error(`Git operation failed: ${args[0]}`); }
+}
+function pathPattern(value) {
+  if (typeof value !== 'string' || !value || value.startsWith('/') || value.startsWith('!') || value.includes('..') || /[\r\n]/.test(value)) throw new Error('Invalid release path pattern');
+  let source = '^';
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i];
+    if (c === '*' && value[i + 1] === '*') {
+      i++;
+      if (value[i + 1] === '/') { source += '(?:.*/)?'; i++; } else source += '.*';
+    } else if (c === '*') source += '[^/]*';
+    else if (c === '?') source += '[^/]';
+    else source += c.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
+  }
+  return new RegExp(source + '$', 's');
+}
+export function validateUnit(unit) {
+  if (unit.schema !== 1 || unit.versioning !== 'semantic-release' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(unit.unit ?? '')
+      || !/^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?v$/.test(unit.tag_prefix ?? '')
+      || !/^[\w./-]+$/.test(unit.branch ?? '') || unit.branch.startsWith('-') || unit.branch.includes('..')
+      || typeof unit.auto_on_main !== 'boolean') throw new Error('Invalid semantic-release unit');
+  if (unit.preview_tag_compatibility !== undefined && unit.preview_tag_compatibility !== 'timestamp') throw new Error('Unsupported preview compatibility format');
+  if (unit.prerelease !== undefined && unit.prerelease !== 'preview') throw new Error('Only the preview prerelease channel is supported');
+  if (unit.paths !== undefined && (!Array.isArray(unit.paths) || !unit.paths.length)) throw new Error('Release paths must be a nonempty list');
+  if (unit.ignore !== undefined && !Array.isArray(unit.ignore)) throw new Error('Release ignore must be a list');
+  (unit.paths ?? ['**']).forEach(pathPattern); (unit.ignore ?? []).forEach(pathPattern);
+  return unit;
+}
+export function gitPaths(cwd, ...args) {
+  return git(cwd, ...args).split('\0').filter(Boolean);
+}
+
+export function matchPaths(paths, ignore = []) {
+  if (!Array.isArray(paths) || !paths.length || !Array.isArray(ignore)) {
+    throw new Error('Expected a nonempty paths list and an optional ignore list');
+  }
+  const include = paths.map(pathPattern);
+  const exclude = ignore.map(pathPattern);
+  return path => include.some(re => re.test(path)) && !exclude.some(re => re.test(path));
+}
+
+export function readReleaseUnits(cwd, sourceSha, manifest, directory) {
+  if (Boolean(directory) === Boolean(manifest)) throw new Error('Select exactly one manifest or manifest-directory');
+  validateTreePath(manifest || directory);
+  const paths = manifest ? [manifest] : gitPaths(cwd, 'ls-tree', '-r', '--name-only', '-z', sourceSha, '--', directory)
+    .filter(path => path.endsWith('.json'));
+  const units = paths.map(path => ({ path, unit: validateUnit(readTreeJson(cwd, sourceSha, path)) }));
+  if (!units.length) throw new Error('No release units selected');
+  for (const [index, { unit }] of units.entries()) {
+    if (units.slice(0, index).some(({ unit: other }) => unit.unit === other.unit
+        || unit.tag_prefix.startsWith(other.tag_prefix) || other.tag_prefix.startsWith(unit.tag_prefix))) {
+      throw new Error('Release units require unique non-overlapping tag prefixes');
+    }
+  }
+  return units;
+}
+
+function validateTreePath(path) {
+  if (path.startsWith('/') || path.split('/').includes('..') || /[\r\n:*?\[\]\\]/.test(path)) {
+    throw new Error('Invalid repository path');
+  }
+}
+
+export function readTreeJson(cwd, sourceSha, path) {
+  validateTreePath(path);
+  return JSON.parse(git(cwd, 'show', `${sourceSha}:${path}`));
+}

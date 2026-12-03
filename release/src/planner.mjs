@@ -9,44 +9,17 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { previewCompatibilityPlan } from './tags.mjs';
+import { git, gitPaths, matchPaths, validateUnit } from './unit.mjs';
+
+export { git, validateUnit } from './unit.mjs';
 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-export function git(cwd, ...args) {
-  try { return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd(); }
-  catch { throw new Error(`Git operation failed: ${args[0]}`); }
-}
-function pattern(value) {
-  if (typeof value !== 'string' || !value || value.startsWith('/') || value.startsWith('!') || value.includes('..') || /[\r\n]/.test(value)) throw new Error('Invalid release path pattern');
-  let source = '^';
-  for (let i = 0; i < value.length; i++) {
-    const c = value[i];
-    if (c === '*' && value[i + 1] === '*') {
-      i++;
-      if (value[i + 1] === '/') { source += '(?:.*/)?'; i++; } else source += '.*';
-    } else if (c === '*') source += '[^/]*';
-    else if (c === '?') source += '[^/]';
-    else source += c.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
-  }
-  return new RegExp(source + '$', 's');
-}
-export function validateUnit(unit) {
-  if (unit.schema !== 1 || unit.versioning !== 'semantic-release' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(unit.unit ?? '')
-      || !/^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?v$/.test(unit.tag_prefix ?? '')
-      || !/^[\w./-]+$/.test(unit.branch ?? '') || unit.branch.startsWith('-') || unit.branch.includes('..')
-      || typeof unit.auto_on_main !== 'boolean') throw new Error('Invalid semantic-release unit');
-  if (unit.preview_tag_compatibility !== undefined && unit.preview_tag_compatibility !== 'timestamp') throw new Error('Unsupported preview compatibility format');
-  if (unit.prerelease !== undefined && unit.prerelease !== 'preview') throw new Error('Only the preview prerelease channel is supported');
-  if (unit.paths !== undefined && (!Array.isArray(unit.paths) || !unit.paths.length)) throw new Error('Release paths must be a nonempty list');
-  if (unit.ignore !== undefined && !Array.isArray(unit.ignore)) throw new Error('Release ignore must be a list');
-  (unit.paths ?? ['**']).forEach(pattern); (unit.ignore ?? []).forEach(pattern);
-  return unit;
-}
 export function scopedCommits(cwd, commits, unit) {
-  const include = (unit.paths ?? ['**']).map(pattern), exclude = (unit.ignore ?? []).map(pattern);
+  const matches = matchPaths(unit.paths ?? ['**'], unit.ignore);
   return commits.filter(commit => {
     if (!/^[a-f0-9]{40}$/.test(commit.hash)) throw new Error('Invalid commit identity');
-    const paths = git(cwd, 'diff-tree', '--root', '--diff-merges=first-parent', '--no-commit-id', '--name-only', '-r', '--no-renames', '-z', commit.hash).split('\0').filter(Boolean);
-    return paths.some(path => include.some(re => re.test(path)) && !exclude.some(re => re.test(path)));
+    const paths = gitPaths(cwd, 'diff-tree', '--root', '--diff-merges=first-parent', '--no-commit-id', '--name-only', '-r', '--no-renames', '-z', commit.hash);
+    return paths.some(matches);
   });
 }
 
