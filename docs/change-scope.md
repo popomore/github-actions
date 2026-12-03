@@ -10,6 +10,7 @@ Commit a JSON file such as `.github/change-scope.json`:
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/popomore/github-actions/main/change-scope/schema.json",
   "schema": 1,
   "ignore": ["docs/**", "**/*.md"],
   "shared": [".github/workflows/**", "pnpm-lock.yaml"],
@@ -19,6 +20,11 @@ Commit a JSON file such as `.github/change-scope.json`:
   }
 }
 ```
+
+The [JSON Schema](../change-scope/schema.json) enables editor validation and
+completion. Replace `main` in the URL with the commit SHA used to pin the
+Action to use the schema from that revision. The `schema` field specifies the
+configuration version.
 
 List each target's source and dependencies. Shared inputs and changes to the
 configuration itself select every CI target. A changed path outside the
