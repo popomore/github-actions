@@ -1,11 +1,12 @@
 # GitHub Actions
 
-Public release Actions for popomore projects.
+Public CI and release Actions for popomore projects.
 
 ## Actions
 
 | Action | Use | Guide |
 | --- | --- | --- |
+| [`change-scope`](change-scope/action.yml) | Select CI jobs and release units from committed changes. | [Run builds on demand](docs/change-scope.md) |
 | [`release`](release/action.yml) | Run the common semantic version/tag flow from scoped Conventional Commits. | [Version and tag a product](docs/release.md) |
 | [`apple-macos-release`](apple-macos-release/action.yml) | Build, sign, verify and publish a macOS application through a product adapter. | [macOS integration](docs/apple-macos-release.md) |
 

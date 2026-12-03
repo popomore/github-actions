@@ -5,7 +5,10 @@ import { createServer } from 'node:http';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, renameSync, symlinkSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { planUnit, validateUnit, digest } from '../src/planner.mjs';
+
+const action = fileURLToPath(new URL('../src/action.mjs', import.meta.url));
 function fixture(t) {
   const cwd = mkdtempSync(resolve(tmpdir(), 'release-fixture-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -58,7 +61,7 @@ test('the shipped action plans without credentials or consumer mutations', t => 
   const { cwd, git, commit } = fixture(t); const sha = commit('fix(app): preserve state');
   git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'app-v1.0.0^{commit}'));
   const output = resolve(cwd, '.git/action-output'), receipt = resolve(cwd, '.git/receipt.json');
-  execFileSync(process.execPath, [new URL('../src/action.mjs', import.meta.url).pathname], { cwd,
+  execFileSync(process.execPath, [action], { cwd,
     env: { ...process.env, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'pull_request', GITHUB_OUTPUT: output,
       RELEASE_DRY_RUN: 'true', RELEASE_MANIFEST_DIRECTORY: '.release', RELEASE_RECEIPT_FILE: receipt,
       RELEASE_TAG_TOKEN: '', GH_TOKEN: '', GITHUB_TOKEN: '' }, stdio: 'pipe' });
@@ -144,7 +147,7 @@ test('disabled units on another branch do not block automatic releases or branch
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const receipt = resolve(cwd, '.git/receipt.json');
-  const child = spawn(process.execPath, [new URL('../src/action.mjs', import.meta.url).pathname], { cwd, env: { ...process.env,
+  const child = spawn(process.execPath, [action], { cwd, env: { ...process.env,
     GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'push', GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main',
     GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_OUTPUT: resolve(cwd, '.git/output'),
     RELEASE_DRY_RUN: 'false', RELEASE_MANIFEST: '', RELEASE_MANIFEST_DIRECTORY: '.release', RELEASE_RECEIPT_FILE: receipt,
@@ -199,7 +202,7 @@ test('a stable action retry reports the original tag and validates the remote wi
   t.after(() => { server.closeAllConnections(); server.close(); });
   const receipt = resolve(cwd, '.git/retry-receipt'), output = resolve(cwd, '.git/retry-output');
   const run = async () => {
-    const child = spawn(process.execPath, [new URL('../src/action.mjs', import.meta.url).pathname], { cwd, env: { ...process.env,
+    const child = spawn(process.execPath, [action], { cwd, env: { ...process.env,
       GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main',
       GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_OUTPUT: output,
       RELEASE_DRY_RUN: 'false', RELEASE_MANIFEST: '.release/app.json', RELEASE_MANIFEST_DIRECTORY: '', RELEASE_RECEIPT_FILE: receipt,

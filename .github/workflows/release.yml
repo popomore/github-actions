@@ -2,7 +2,6 @@ name: Release tags
 on:
   push:
     branches: [main]
-    paths: ['**', '!**/*.md']
   workflow_dispatch:
     inputs:
       dry-run:
@@ -15,7 +14,13 @@ concurrency:
   group: release-tags-main
   cancel-in-progress: false
 jobs:
+  changes:
+    uses: ./.github/workflows/change-scope.yml
+    with:
+      manifest-directory: .release/units
   tags:
+    needs: changes
+    if: needs.changes.outputs.release && needs.changes.outputs.release != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -25,6 +30,7 @@ jobs:
           persist-credentials: false
       - uses: ./release
         with:
-          manifest: .release/units/github-actions.json
+          manifest-directory: .release/units
+          exclude-units: ${{ needs.changes.outputs.exclude-units }}
           dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
           tag-token: ${{ secrets.RELEASE_TAG_TOKEN }}

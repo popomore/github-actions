@@ -1,0 +1,19 @@
+name: Change scope
+description: Select CI jobs and release units from committed changes before builds run.
+inputs:
+  ci-config:
+    description: Repository-relative JSON file declaring CI targets and their paths.
+  manifest:
+    description: Repository-relative release unit manifest.
+  manifest-directory:
+    description: Repository-relative directory of release units. Use this or manifest.
+outputs:
+  ci:
+    description: JSON array of selected CI target names.
+  release:
+    description: JSON array of selected release unit names.
+  exclude-units:
+    description: JSON array of unselected release units for the release Action's manifest-directory mode.
+runs:
+  using: node24
+  main: action.mjs
