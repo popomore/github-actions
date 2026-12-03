@@ -62,7 +62,7 @@ test('the shipped action plans without credentials or consumer mutations', t => 
   git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'app-v1.0.0^{commit}'));
   const output = resolve(cwd, '.git/action-output'), receipt = resolve(cwd, '.git/receipt.json');
   execFileSync(process.execPath, [action], { cwd,
-    env: { ...process.env, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'pull_request', GITHUB_OUTPUT: output,
+    env: { ...process.env, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: '', GITHUB_OUTPUT: output,
       RELEASE_DRY_RUN: 'true', RELEASE_MANIFEST_DIRECTORY: '.release', RELEASE_RECEIPT_FILE: receipt,
       RELEASE_TAG_TOKEN: '', GH_TOKEN: '', GITHUB_TOKEN: '' }, stdio: 'pipe' });
   assert.match(readFileSync(output, 'utf8'), /tags=\["app-v1.0.1"\]/);
