@@ -20,7 +20,19 @@ try {
     if (automatic && !unit.auto_on_main) { results.push({ unit: unit.unit, status: 'disabled', tag: '', created: false }); continue; }
     if (dryRun === 'false' && process.env.GITHUB_REF_NAME !== unit.branch) throw new Error('Tag writes require the declared release branch');
     if (dryRun === 'false') git(cwd, 'merge-base', '--is-ancestor', sourceSha, `refs/remotes/origin/${unit.branch}`);
-    else if (process.env.GITHUB_EVENT_NAME === 'pull_request') git(cwd, 'merge-base', '--is-ancestor', `refs/remotes/origin/${unit.branch}`, sourceSha);
+    else if (process.env.GITHUB_EVENT_NAME === 'pull_request') {
+      // origin can advance after GitHub creates the PR merge commit. Bind a
+      // dry run to the immutable event base, while retaining the live branch
+      // checks above and verifyBranchTip below for real tag writes.
+      let base = `refs/remotes/origin/${unit.branch}`;
+      if (process.env.GITHUB_EVENT_PATH) {
+        const context = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')).pull_request?.base;
+        if (!context || context.ref !== unit.branch || context.repo?.full_name !== process.env.GITHUB_REPOSITORY || !/^[a-f0-9]{40}$/.test(context.sha))
+          throw new Error('PR planning requires a valid event base for the declared release branch and repository');
+        base = context.sha;
+      }
+      git(cwd, 'merge-base', '--is-ancestor', base, sourceSha);
+    }
     if (automatic && unit.preview_tag_compatibility) throw new Error('Compatibility previews require the explicit product adapter');
     results.push(await planUnit({ cwd, manifestPath: path, sourceSha, repository: process.env.GITHUB_REPOSITORY, preview: automatic && unit.prerelease === 'preview' }));
   }
