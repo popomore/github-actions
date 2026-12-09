@@ -11,13 +11,14 @@ import { planUnit, validateUnit, digest } from '../src/planner.mjs';
 const action = fileURLToPath(new URL('../src/action.mjs', import.meta.url));
 function fixture(t) {
   const cwd = mkdtempSync(resolve(tmpdir(), 'release-fixture-'));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const previousSha = process.env.GITHUB_SHA;
+  t.after(() => { rmSync(cwd, { recursive: true, force: true }); if (previousSha === undefined) delete process.env.GITHUB_SHA; else process.env.GITHUB_SHA = previousSha; });
   const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   git('init', '-b', 'main'); git('config', 'user.name', 'Release fixture'); git('config', 'user.email', 'fixture@example.invalid');
   mkdirSync(resolve(cwd, '.release')); mkdirSync(resolve(cwd, 'app')); mkdirSync(resolve(cwd, 'other'));
   const unit = { schema: 1, unit: 'app', versioning: 'semantic-release', branch: 'main', tag_prefix: 'app-v', auto_on_main: true, prerelease: 'preview', paths: ['app/**'], ignore: ['**/*.md'] };
   writeFileSync(resolve(cwd, '.release/app.json'), JSON.stringify(unit) + '\n');
-  const commit = (message, path = 'app/file') => { writeFileSync(resolve(cwd, path), message); git('add', '.'); git('commit', '-m', message); return git('rev-parse', 'HEAD'); };
+  const commit = (message, path = 'app/file') => { writeFileSync(resolve(cwd, path), message); git('add', '.'); git('commit', '-m', message); const sha = git('rev-parse', 'HEAD'); process.env.GITHUB_SHA = sha; return sha; };
   commit('chore: initialize'); git('tag', 'app-v1.0.0');
   return { cwd, git, commit, plan: (preview = false) => planUnit({ cwd, manifestPath: '.release/app.json', repository: 'fixture/app', preview }) };
 }
@@ -54,7 +55,7 @@ test('unit policy, wrong checkout and shallow history fail closed', async t => {
   const { cwd, git, plan } = fixture(t);
   for (const change of [{ versioning: 'manual' }, { tag_prefix: '.*' }, { branch: '../bad' }, { paths: [] }, { ignore: ['../*'] }])
     assert.throws(() => validateUnit({ schema: 1, unit: 'app', versioning: 'semantic-release', branch: 'main', tag_prefix: 'v', auto_on_main: false, ...change }));
-  await assert.rejects(planUnit({ cwd, manifestPath: '.release/app.json', repository: 'fixture/app', sourceSha: 'a'.repeat(40) }), /Checkout/);
+  await assert.rejects(planUnit({ cwd, manifestPath: '.release/app.json', repository: 'fixture/app', sourceSha: 'a'.repeat(40) }), /GITHUB_SHA differs/);
   writeFileSync(resolve(cwd, '.git/shallow'), git('rev-parse', 'HEAD') + '\n'); await assert.rejects(plan(), /Full Git history/);
 });
 test('the shipped action plans without credentials or consumer mutations', t => {
@@ -147,9 +148,11 @@ test('merge commits include only changes against the release branch first parent
   git('switch', '-c', 'other-feature'); commit('feat(other): add another product', 'other/file');
   git('switch', 'main'); commit('fix(app): repair state'); git('tag', 'app-v1.0.1');
   git('merge', '--no-ff', 'other-feature', '-m', 'feat(other): integrate unrelated product');
+  process.env.GITHUB_SHA = git('rev-parse', 'HEAD');
   assert.equal((await plan()).status, 'unchanged');
   git('switch', '-c', 'app-feature'); commit('chore(app): add export implementation');
   git('switch', 'main'); git('merge', '--no-ff', 'app-feature', '-m', 'feat(app): add export');
+  process.env.GITHUB_SHA = git('rev-parse', 'HEAD');
   assert.equal((await plan()).version, '1.1.0');
 });
 
