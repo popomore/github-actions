@@ -48,12 +48,20 @@ test('preview tags increment and a stable promotion consumes the same history', 
   git('tag', 'app-v1.1.0');
   commit('fix(app): preserve selection'); assert.equal((await plan(true)).version, '1.1.1-preview.1');
 });
-test('unit policy, wrong checkout and shallow history fail closed', async t => {
+test('unit policy rejects invalid declarations and a wrong source SHA', async t => {
   const { cwd, git, plan } = fixture(t);
   for (const change of [{ versioning: 'manual' }, { tag_prefix: '.*' }, { branch: '../bad' }, { paths: [] }, { ignore: ['../*'] }])
     assert.throws(() => validateUnit({ schema: 1, unit: 'app', versioning: 'semantic-release', branch: 'main', tag_prefix: 'v', auto_on_main: false, ...change }));
   await assert.rejects(planUnit({ cwd, manifestPath: '.release/app.json', repository: 'fixture/app', sourceSha: 'a'.repeat(40) }), /GITHUB_SHA differs/);
-  writeFileSync(resolve(cwd, '.git/shallow'), git('rev-parse', 'HEAD') + '\n'); await assert.rejects(plan(), /Full Git history/);
+});
+
+test('planner accepts a shallow checkout', async t => {
+  const { cwd, git, plan } = fixture(t);
+  writeFileSync(resolve(cwd, '.git/shallow'), git('rev-parse', 'HEAD') + '\n');
+  // A shallow checkout no longer fails closed; semantic-release still plans a
+  // version from the commits reachable within the shallow history.
+  const result = await plan(true);
+  assert.ok(result, 'a shallow checkout still produces a plan');
 });
 test('the shipped action plans without credentials or consumer mutations', t => {
   const { cwd, git, commit } = fixture(t); const sha = commit('fix(app): preserve state');

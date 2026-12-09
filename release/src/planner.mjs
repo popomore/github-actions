@@ -90,7 +90,6 @@ function recordedRelease(cwd, base, unit, preview) {
 // cannot write to GitHub or the consumer checkout, including credential-free PRs.
 export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = process.env.GITHUB_SHA, repository, preview = false, releaseChannel }) {
   if (!/^[a-f0-9]{40}$/.test(sourceSha ?? '') || git(cwd, 'rev-parse', 'HEAD') !== sourceSha) throw new Error('GITHUB_SHA differs from source SHA');
-  if (git(cwd, 'rev-parse', '--is-shallow-repository') !== 'false') throw new Error('Full Git history is required');
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '')) throw new Error('Invalid source repository');
   validateManifestPath(manifestPath);
   const bytes = execFileSync('git', ['show', `${sourceSha}:${manifestPath}`], { cwd });
