@@ -1,9 +1,6 @@
-name: Semantic release flow planner
-description: Plan scoped Conventional Commit releases and create immutable source-bound tags.
+name: Semantic release tags
+description: Plan scoped Conventional Commit releases and create immutable annotated source-bound tags.
 inputs:
-  mode:
-    description: channels for main preview and release-derived stable tags; legacy keeps existing tag producers.
-    default: legacy
   token:
     description: Workflow token for channel preview planning and stable plan reads. Stable tag production requires tag-token.
     default: ${{ github.token }}
@@ -34,12 +31,6 @@ outputs:
   channel:
     description: preview or stable for one selected unit.
     value: ${{ steps.release.outputs.channel }}
-  plan-file:
-    description: Single selected unit plan file; consume with its checksum.
-    value: ${{ steps.release.outputs.plan-file }}
-  plan-sha256:
-    description: SHA-256 of the exact plan file.
-    value: ${{ steps.release.outputs.plan-sha256 }}
   plans:
     description: JSON unit plan file and checksum list.
     value: ${{ steps.release.outputs.plans }}
@@ -99,7 +90,6 @@ runs:
       shell: bash
       env:
         RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
-        RELEASE_MODE: ${{ inputs.mode }}
         RELEASE_TOKEN: ${{ inputs.token }}
         RELEASE_MANIFEST_DIRECTORY: ${{ inputs.manifest-directory }}
         RELEASE_MANIFEST: ${{ inputs.manifest }}

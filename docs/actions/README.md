@@ -1,44 +1,40 @@
-# Concrete release Actions
+# Delivery Action contracts
 
-Use a concrete Action for a selected operation when the calling workflow already
-has a validated release plan and operation policy. Use the [flow](../flows/README.md)
-when configuring triggers, semantic versioning, targets and Action composition.
-These entry points consume a chosen version; they do not select a flow or run a
-second version generator.
+Every delivery Action ([assets](assets.md), [npm](npm.md), [python](python.md),
+[image](image.md), [Cloudflare Worker](cloudflare-worker.md)) is a thin
+composite around [`release/src/delivery/action.mjs`](../../release/src/delivery/action.mjs)
+and shares one contract.
 
-| Operation | Reference |
+## Inputs
+
+| Input | Purpose |
 | --- | --- |
-| GitHub Release files | [Assets](assets.md) |
-| npm tarball | [npm](npm.md) |
-| Wheel and sdist | [Python](python.md) |
-| Cargo binaries/crate | [Rust](rust.md) |
-| Container image | [Image](image.md) |
-| Cloudflare Worker deployment | [Cloudflare Worker](cloudflare-worker.md) |
-| macOS signed package phase | [macOS](apple-macos.md) |
+| `plan` | JSON release plan resolved from the annotated tag by the source step. Required. |
+| `dry-run` | Validate without remote writes or resource hooks; default `true`. |
+| `token` | Credential for the distribution target (GitHub Release, npm, PyPI, registry). |
+| `source-token` | Source-repository credential for provenance; defaults to `github.token`. |
+| `files` | Optional JSON list of exact built paths; defaults to the source delivery policy's `files`. |
+| `receipt-file` | Optional output receipt path. |
 
-## Common operation contract
+`release-image` additionally accepts `gitops-token` for source-approved GitOps updates.
 
-The definitive parameter schema is each entry point's `action.yml`. For the
-assets/npm/Python/Rust/image/Cloudflare Worker entry points:
+## What the Action verifies before any write
 
-| Input | Operation prerequisite |
+1. `plan` is a valid plan and its `type` matches the Action.
+2. `GITHUB_SHA` equals `plan.source_sha` and the workspace manifest bytes hash to
+   `plan.manifest_sha`. No local `HEAD` ref is trusted, so shallow and sparse
+   checkouts are accepted.
+3. The plan identity matches the manifest committed at `plan.source_sha`
+   (`readUnit`).
+4. In a real run: the event is the `refs/tags/<plan.tag>` push and the remote tag
+   object still points at `plan.source_sha` with the same plan.
+
+## Outputs
+
+| Output | Purpose |
 | --- | --- |
-| `plan-file`, `plan-sha256` | Exact plan bytes and checksum from the original planner job. Transfer the original file and checksum across jobs. |
-| `source-token` | Source repository provenance and Preview identity-tag credential; defaults to the workflow token, independent of the distribution target. |
-| `dry-run` | Defaults to true; no registry/Git/runtime writes or resource/consumer hooks. Local build/package validation can still run. |
-| `token` | Explicitly scoped GitHub credential for applicable distribution publication. |
-| `receipt-file` | Optional publication receipt path. |
+| `status` | `verified`, `published`, `deployed`, `partial` or `failed`. Runtime acceptance is separate. |
+| `receipt` | Delivery evidence receipt file. |
 
-The Action reads operation settings from the validated plan's committed source
-policy. Their declaration and composition are documented in [flow configuration](../flows/semantic-release.md).
-Required event/source/manifest/tag checks still apply when an Action is called
-by a different workflow. Product tools, dependencies, build checks and allowed
-credentials must be prepared by that caller. No Action installs or upgrades
-product build dependencies implicitly.
-
-Outputs include `status` and `receipt`. `published` confirms the declared
-publication; it does not by itself establish a running installation. Only a
-matching observed revision and successful business checks can yield `deployed`.
-`partial` retains completed operations/expected hashes after an uncertain or
-failed delivery; inspect remote state before retrying. Rust adds build outputs,
-and macOS adapts this same original plan into its phased signing-record contract, as documented separately.
+The receipt is written for every attempt, including failures, so a retry can
+distinguish "nothing was written" from "a remote write may have applied".

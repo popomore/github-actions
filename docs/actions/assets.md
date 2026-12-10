@@ -2,8 +2,7 @@
 
 Entry point: [`release-assets/action.yml`](../../release-assets/action.yml).
 Use this operation to publish an exact file set to GitHub Releases after build
-and package validation. [Common inputs](README.md#common-operation-contract)
-provide the original plan/checksum, write mode, credential and receipt path.
+and package validation. [Common inputs](README.md#inputs) provide the resolved `plan`, write mode, credential and receipt path.
 
 Additional `files` is an optional JSON list of exact built paths, overriding the
 resolved policy's file list. Globs, duplicate names and workspace escapes fail.
@@ -18,4 +17,4 @@ by a publication retry. Installation/runtime acceptance is only reported when
 its configured consumer/verification steps provide matching evidence.
 
 Unit declaration, destination selection and complete workflow examples are in
-[semantic-release flow configuration](../flows/semantic-release.md).
+[flow](../release-flow.md).

@@ -13,4 +13,4 @@ newer dist-tags are not replaced by an older version. Preview cannot update
 
 The receipt records the verified registry/integrity result. Product installation
 and runtime checks remain explicit consumer/verification operations. Configure
-the registry, channel and selected Action in the [flow guide](../flows/semantic-release.md).
+the registry, channel and selected Action in the [flow](../release-flow.md).

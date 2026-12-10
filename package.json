@@ -9,12 +9,9 @@
   },
   "packageManager": "pnpm@10.34.9",
   "exports": {
-    "./release/apple": "./release/src/apple.mjs",
-    "./release/apple-pipeline": "./release/src/apple-pipeline.mjs",
     "./release/planner": "./release/src/planner.mjs",
     "./release/tags": "./release/src/tags.mjs",
-    "./release/contract": "./release/src/contract.mjs",
-    "./release/channels": "./release/src/channel-plan.mjs"
+    "./release/contract": "./release/src/contract.mjs"
   },
   "scripts": {
     "test": "node --test release/tests/*.test.mjs",

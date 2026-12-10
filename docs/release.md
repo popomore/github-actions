@@ -1,20 +1,14 @@
 # Semantic version and tag Action
 
-[`release`](../release/action.yml) exposes the common semantic version/tag flow.
-It analyzes scoped commits and records versions and notes. Concrete builds and
-artifact publication belong to independent release Actions selected by the
-product workflow; see [release flow](release-flow.md).
-
-## Standard channel mode
-
-New integrations use `mode: channels` with the fixed main Preview / release tag
-Stable contract. See [typed integration](flows/semantic-release.md) for the manifest,
-workflow, plan checksum outputs and concrete publishers. The remainder describes
-the explicit `legacy` compatibility mode; it is retained for existing consumers.
+[`release`](../release/action.yml) plans scoped Conventional Commit releases and
+creates immutable annotated tags. Each tag message records the plan JSON
+(`unit`, `tag`, `version`, `channel`, `source_sha`, `manifest_sha`, `notes`, …);
+the tag-push workflow resolves that record with `resolveSource` and hands it to a
+[delivery Action](actions/README.md).
 
 ## Use the Action
 
-Pin the Action to a full commit SHA. Replace `<full-commit-sha>` in this example.
+Pin the Action to a full commit SHA. Replace `<full-commit-sha>` below.
 
 Commit a release unit such as `.release/units/app.json`:
 
@@ -27,19 +21,17 @@ Commit a release unit such as `.release/units/app.json`:
   "branch": "main",
   "tag_prefix": "app-v",
   "auto_on_main": true,
-  "prerelease": "preview",
   "paths": ["app/**"],
   "ignore": ["**/*.md"]
 }
 ```
 
-Run a read-only plan against full history:
+Run a read-only plan:
 
 ```yaml
 steps:
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
     with:
-      fetch-depth: 0
       persist-credentials: false
   - uses: popomore/github-actions/release@<full-commit-sha>
     with:
@@ -55,7 +47,7 @@ pipeline. The Action defaults to dry-run and emits `status`, `tag`, `tags`,
 To create tags, set `dry-run: 'false'` in an approved branch workflow and supply
 `tag-token: ${{ secrets.RELEASE_TAG_TOKEN }}`. The dedicated App/PAT lets the
 resulting tag push start the product's downstream workflow. There is no implicit
-`GITHUB_TOKEN` fallback. Serialize workflows that share tags or channel pointers.
+`GITHUB_TOKEN` fallback. Serialize workflows that share tags.
 
 The unit's `type` describes its artifact; it does not select or execute a
 publisher. For example, `type: image` does not build or push a container.
@@ -80,24 +72,20 @@ JSON list across units. `created`, `source-sha` and `receipt` report write statu
 the exact source and the local batch receipt path. The receipt binds each unit's
 plan to its source; it is not proof of artifact publication.
 
-For a signed macOS application, use the [macOS Action configuration](flows/semantic-release.md#macos-action-configuration)
-and its planner adapter. The generic tag-producing Action must exclude that
-unit so its tag is created only after the final signed packages are verified.
+## Preview channel
+
+A unit may declare `"prerelease": "preview"`. On an automatic main push such a
+unit plans `X.Y.Z-preview.N` tags instead of stable ones; stable tags for it are
+produced by an explicit `workflow_dispatch` run. The channel is recorded in the
+tag plan (`channel: prerelease|stable`) and the delivery policy is selected from
+`unit.delivery.preview` or `unit.delivery.stable`.
 
 ## Registry
 
-Both Actions expose `registry-url`, defaulting to
-`https://registry.npmjs.org/`, matching GitHub-hosted runners. Omit it when using
-that default. A self-hosted runner can explicitly override it:
-
-```yaml
-with:
-  registry-url: https://registry.example.com/
-```
-
-The selected registry applies to pnpm bootstrap and release-engine installation,
-and to macOS adapter setup/build dependencies. It does not change the runner's
-registry configuration.
+The Action exposes `registry-url`, defaulting to `https://registry.npmjs.org/`,
+matching GitHub-hosted runners. A self-hosted runner can explicitly override it.
+The selected registry applies to pnpm bootstrap and release-engine installation;
+it does not change the runner's registry configuration.
 
 ## Version decisions
 

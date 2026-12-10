@@ -1,11 +1,8 @@
 name: Release npm
 description: Deliver one source-bound npm release, including its configured preparation, consumption and verification.
 inputs:
-  plan-file:
-    description: Exact channel plan produced by release mode channels.
-    required: true
-  plan-sha256:
-    description: SHA-256 output from the original planner job.
+  plan:
+    description: JSON release plan resolved from the annotated tag by release-source.
     required: true
   files:
     description: Optional JSON array of explicit built files; defaults to the source delivery policy.
@@ -16,7 +13,7 @@ inputs:
     description: Source-repository credential for provenance and Preview identity tags; independent of distribution credentials.
     default: ${{ github.token }}
   token:
-    description: Explicitly scoped workflow token for provenance and GitHub publication.
+    description: Explicitly scoped workflow token for GitHub publication.
     default: ${{ github.token }}
   receipt-file:
     description: Optional output receipt path.
@@ -39,8 +36,7 @@ runs:
       env:
         RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
         RELEASE_TYPE: npm
-        RELEASE_PLAN_FILE: ${{ inputs.plan-file }}
-        RELEASE_PLAN_SHA256: ${{ inputs.plan-sha256 }}
+        RELEASE_PLAN: ${{ inputs.plan }}
         RELEASE_FILES: ${{ inputs.files }}
         RELEASE_DRY_RUN: ${{ inputs.dry-run }}
         RELEASE_TOKEN: ${{ inputs.token }}

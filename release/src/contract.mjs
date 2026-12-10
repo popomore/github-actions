@@ -1,87 +1,109 @@
+// Source-bound release contract. A plan is the JSON recorded in an annotated
+// release tag by the planner; every consumer re-derives it from the tag and the
+// source manifest instead of trusting a transported copy.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
+import { basename, isAbsolute, relative, resolve } from 'node:path';
 import { GitHub } from './delivery/github.mjs';
 
-export const CONTRACT = 'main-preview-release-stable-v1';
-export const TYPES = ['assets', 'npm', 'python', 'rust', 'image', 'cloudflare-worker', 'apple', 'git'];
+export const TYPES = ['assets', 'npm', 'python', 'image', 'cloudflare-worker'];
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export function git(cwd, ...args) {
   try { return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd(); }
-  catch { throw new Error(`Git operation failed: ${args[0]}`); }
+  catch (error) { throw new Error(`Git operation failed: ${args[0]}\n${String(error.stderr || '').trim().slice(-2048)}`); }
 }
 export function sourcePath(value) {
   if (typeof value !== 'string' || !value || value.startsWith('/') || value.split('/').some(p => !p || p === '.' || p === '..') || /[\r\n:\\]/.test(value)) throw new Error('Invalid source path');
   return value;
 }
+export function fullSha(value) {
+  if (!/^[a-f0-9]{40}$/.test(value ?? '')) throw new Error('A full source SHA is required');
+  return value;
+}
+export function safeTag(value) {
+  if (!value || value.startsWith('-') || /[\s~^:?*\[\\\x00-\x1f]/.test(value) || value.includes('..') || value.includes('@{') || value.endsWith('/') || value.endsWith('.')) throw new Error('Invalid release tag');
+  return value;
+}
+// Semantic tags are <prefix>x.y.z; a -preview.N suffix marks the preview channel.
+export function parseSemanticTag(tag, prefix = 'v') {
+  const match = new RegExp(`^${prefix}(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-preview\\.([1-9]\\d*))?$`).exec(tag ?? '');
+  if (!match) throw new Error(`Semantic release tag must be ${prefix}x.y.z or ${prefix}x.y.z-preview.N`);
+  const [, major, minor, patch, preview] = match, base = `${major}.${minor}.${patch}`;
+  return { tag, base_version: base, timestamp: '', short_sha: '', tag_version: preview ? `${base}-preview.${preview}` : base,
+    version: preview ? `${base}-preview.${preview}` : base, channel: preview ? 'prerelease' : 'stable', automatic: Boolean(preview) };
+}
 export function readUnit(cwd, sourceSha, manifestPath) {
-  if (!/^[a-f0-9]{40}$/.test(sourceSha ?? '')) throw new Error('A full source SHA is required');
+  fullSha(sourceSha);
   const bytes = execFileSync('git', ['show', `${sourceSha}:${sourcePath(manifestPath)}`], { cwd });
   const unit = JSON.parse(bytes);
   if (unit.schema !== 1 || unit.versioning !== 'semantic-release' || !TYPES.includes(unit.type)
-      || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(unit.unit ?? '') || unit.branch !== 'main'
-      || !/^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?v$/.test(unit.tag_prefix ?? '')
-      || typeof unit.auto_on_main !== 'boolean' || (unit.auto_on_release !== undefined && typeof unit.auto_on_release !== 'boolean')) throw new Error('Invalid channel release unit');
+      || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(unit.unit ?? '') || typeof unit.branch !== 'string' || !/^[\w./-]+$/.test(unit.branch) || unit.branch.startsWith('-') || unit.branch.includes('..')
+      || typeof unit.tag_prefix !== 'string' || !/^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?v$/.test(unit.tag_prefix)
+      || typeof unit.auto_on_main !== 'boolean' || (unit.prerelease !== undefined && unit.prerelease !== 'preview')) throw new Error('Invalid release unit manifest');
+  if (unit.paths !== undefined && (!Array.isArray(unit.paths) || !unit.paths.length || unit.paths.some(path => typeof path !== 'string' || !path || path.startsWith('!') || path.startsWith('/') || path.includes('..') || /[\r\n]/.test(path)))) throw new Error('paths must be nonempty relative scope patterns');
+  if (unit.ignore !== undefined && (!Array.isArray(unit.ignore) || unit.ignore.some(path => typeof path !== 'string' || !path || path.startsWith('!') || path.startsWith('/') || path.includes('..') || /[\r\n]/.test(path)))) throw new Error('ignore must be relative scope patterns');
   return { unit, manifestSha: digest(bytes) };
 }
-const identityKeys = ['schema', 'kind', 'contract', 'unit', 'type', 'repository', 'source_sha', 'source_branch', 'manifest_path', 'manifest_sha', 'versioning', 'tag', 'version', 'channel', 'notes', 'previous_tag'];
-export function samePlan(a, b) { return identityKeys.every(key => a[key] === b[key]); }
-export function annotatedPlan(cwd, tag) {
-  if (!/^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?v\d+\.\d+\.\d+$/.test(tag ?? '') || git(cwd, 'cat-file', '-t', `refs/tags/${tag}`) !== 'tag') throw new Error('Stable requires an annotated semantic release tag');
-  let plan;
-  try { plan = JSON.parse(git(cwd, 'for-each-ref', '--format=%(contents)', `refs/tags/${tag}`)); }
-  catch { throw new Error('Tag lacks its immutable semantic release plan'); }
-  if (plan.tag !== tag || git(cwd, 'rev-parse', `refs/tags/${tag}^{commit}`) !== plan.source_sha) throw new Error('Tag differs from the recorded source');
-  return { ...plan, tag_object_sha: git(cwd, 'rev-parse', `refs/tags/${tag}`) };
+export function validatePlan(plan) {
+  if (plan.schema !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(plan.unit ?? '')) throw new Error('Invalid release plan');
+  fullSha(plan.source_sha);
+  if (plan.tag_object_sha) fullSha(plan.tag_object_sha);
+  if (plan.tag) safeTag(plan.tag);
+  if (!/^[a-zA-Z0-9.+-]+$/.test(plan.version ?? '')) throw new Error('Invalid release version');
+  return plan;
 }
-export function readPlan(file, expectedHash) {
-  const bytes = readFileSync(file);
-  if (!/^[a-f0-9]{64}$/.test(expectedHash ?? '') || digest(bytes) !== expectedHash) throw new Error('Release plan checksum mismatch');
-  return JSON.parse(bytes);
+// Resolve the release identity for a tag push from the annotated tag and the
+// source manifest. The tag message is the immutable record written by the planner.
+export function resolveSource({ manifest, manifestPath, tag, sha, event, refType, refName, cwd = process.cwd() }) {
+  const requestedSha = fullSha(sha), branch = manifest.branch ?? 'main';
+  if (event !== 'push' || refType !== 'tag' || !tag || tag !== refName) throw new Error('Publication requires the triggering tag push');
+  const identity = parseSemanticTag(safeTag(tag), manifest.tag_prefix ?? 'v');
+  if (identity.channel === 'prerelease' && manifest.prerelease !== 'preview') throw new Error('Unit does not declare a preview channel');
+  if (git(cwd, 'cat-file', '-t', `refs/tags/${tag}`) !== 'tag') throw new Error('Expected an annotated tag');
+  const sourceSha = fullSha(git(cwd, 'rev-parse', `refs/tags/${tag}^{commit}`));
+  if (sourceSha !== requestedSha) throw new Error('Tag moved from the workflow event source SHA');
+  if (git(cwd, 'cat-file', '-t', requestedSha) === 'tag' && git(cwd, 'rev-parse', `refs/tags/${tag}`) !== requestedSha) throw new Error('Tag object moved from the workflow event source SHA');
+  git(cwd, 'merge-base', '--is-ancestor', sourceSha, `refs/remotes/origin/${branch}`);
+  const saved = JSON.parse(git(cwd, 'for-each-ref', '--format=%(contents)', `refs/tags/${tag}`));
+  if (saved.kind !== 'semantic-release' || saved.unit !== manifest.unit || saved.tag !== tag || saved.version !== identity.version
+      || saved.channel !== identity.channel || saved.source_sha !== sourceSha || saved.manifest_sha !== manifest.manifestSha
+      || saved.manifest_path !== manifestPath || saved.type !== manifest.type) throw new Error('Semantic release tag differs from its source policy');
+  return { schema: 1, ...identity, unit: manifest.unit, type: manifest.type, source_sha: sourceSha, repository: saved.repository,
+    tag_object_sha: fullSha(git(cwd, 'rev-parse', `refs/tags/${tag}`)), manifest_path: manifestPath, manifest_sha: manifest.manifestSha,
+    versioning: 'semantic-release', notes: typeof saved.notes === 'string' ? saved.notes : '' };
 }
-export function validateChannelPlan(plan, { cwd = process.cwd(), env = process.env, dryRun = false, type } = {}) {
-  if (plan.schema !== 1 || plan.kind !== 'semantic-release' || plan.contract !== CONTRACT || plan.versioning !== 'semantic-release'
-      || !['verified', 'created', 'exists'].includes(plan.status) || !/^[\w.-]+\/[\w.-]+$/.test(plan.repository ?? '')
-      || plan.repository !== env.GITHUB_REPOSITORY || typeof plan.notes !== 'string' || !plan.notes.trim()) throw new Error('Invalid semantic channel plan');
-  const { unit, manifestSha } = readUnit(cwd, plan.source_sha, plan.manifest_path);
-  const preview = plan.channel === 'prerelease';
-  if (!['prerelease', 'stable'].includes(plan.channel) || plan.source_branch !== (preview ? 'main' : 'release')
-      || plan.type !== unit.type || type && type !== plan.type || plan.unit !== unit.unit || plan.manifest_sha !== manifestSha
-      || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-preview\.[1-9]\d*)?$/.test(plan.version ?? '')
-      || preview !== /-preview\./.test(plan.version) || plan.tag !== unit.tag_prefix + plan.version) throw new Error('Plan differs from its source unit or channel');
-  if (git(cwd, 'rev-parse', '--is-shallow-repository') !== 'false' || git(cwd, 'rev-parse', 'HEAD') !== plan.source_sha) throw new Error('Plan requires full history at its exact source');
-  if (dryRun && env.GITHUB_EVENT_NAME === 'pull_request' && preview) git(cwd, 'merge-base', '--is-ancestor', 'refs/remotes/origin/main', plan.source_sha);
-  else git(cwd, 'merge-base', '--is-ancestor', plan.source_sha, `refs/remotes/origin/${plan.source_branch}`);
-  if (!preview) {
-    const saved = annotatedPlan(cwd, plan.tag);
-    if (!samePlan(saved, plan) || plan.tag_object_sha && plan.tag_object_sha !== saved.tag_object_sha) throw new Error('Stable plan differs from its annotated tag');
-  }
-  if (!dryRun) {
-    if (env.GITHUB_EVENT_NAME !== 'push') throw new Error('Delivery requires the original push event');
-    if (!/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '')) throw new Error('Invalid triggering source');
-    const ref = preview ? 'refs/heads/main' : `refs/tags/${plan.tag}`;
-    if (env.GITHUB_REF !== ref || git(cwd, 'rev-parse', `${env.GITHUB_SHA}^{commit}`) !== plan.source_sha) throw new Error('Delivery source differs from its triggering event');
-    if (preview && !unit.auto_on_main) throw new Error('Automatic preview is paused');
-    if (!preview && git(cwd, 'cat-file', '-t', env.GITHUB_SHA) === 'tag' && env.GITHUB_SHA !== git(cwd, 'rev-parse', ref)) throw new Error('Triggering tag object moved');
-  }
-  return unit;
+// The checkout is bound by the runner's event SHA and the manifest bytes; no
+// local HEAD ref is trusted, so shallow and sparse checkouts are accepted.
+export function verifyCheckout(plan, root = process.cwd(), env = process.env) {
+  validatePlan(plan);
+  if ((env.GITHUB_SHA || '') !== plan.source_sha) throw new Error('GITHUB_SHA differs from release source SHA');
+  if (plan.manifest_path && digest(readFileSync(inside(root, plan.manifest_path))) !== plan.manifest_sha) throw new Error('Workspace manifest differs from release source');
+  return plan;
 }
-export async function verifyRemotePlan(plan, { token, apiUrl, fetchImpl = fetch } = {}) {
+export async function verifyRemoteSource(plan, { token, apiUrl, fetchImpl = fetch, cwd = process.cwd() } = {}) {
+  if (!plan.tag) return;
   const api = new GitHub({ token, repository: plan.repository, apiUrl, fetchImpl });
-  const branch = await api.request('GET', api.repo(`/git/ref/heads/${plan.source_branch}`));
-  if (branch.object?.type !== 'commit' || !/^[a-f0-9]{40}$/.test(branch.object.sha ?? '')) throw new Error('Invalid release branch reference');
-  if (plan.channel === 'prerelease') {
-    if (branch.object.sha !== plan.source_sha) throw new Error('Main advanced; use the newer preview source');
-  } else {
-    const compare = await api.request('GET', api.repo(`/compare/${plan.source_sha}...${branch.object.sha}`));
-    if (!['ahead', 'identical'].includes(compare.status) || compare.merge_base_commit?.sha !== plan.source_sha) throw new Error('Stable source is outside release history');
-    const ref = await api.request('GET', api.repo(`/git/ref/tags/${encodeURIComponent(plan.tag)}`));
-    if (ref.object?.type !== 'tag' || plan.tag_object_sha && ref.object.sha !== plan.tag_object_sha) throw new Error('Remote stable tag object differs');
-    const tag = await api.request('GET', api.repo(`/git/tags/${ref.object.sha}`));
-    let saved; try { saved = JSON.parse(tag.message); } catch { throw new Error('Remote tag plan is invalid'); }
-    if (tag.object?.type !== 'commit' || tag.object.sha !== plan.source_sha || !samePlan(saved, plan)) throw new Error('Remote stable plan differs');
+  let object = (await api.request('GET', api.repo(`/git/ref/tags/${encodeURIComponent(plan.tag)}`))).object;
+  if (plan.tag_object_sha && object.sha !== plan.tag_object_sha) throw new Error('Remote release tag object moved or changed its immutable plan');
+  for (let n = 0; object.type === 'tag' && n < 5; n++) object = (await api.request('GET', api.repo(`/git/tags/${fullSha(object.sha)}`))).object;
+  if (object.type !== 'commit' || object.sha !== plan.source_sha) throw new Error('Remote release tag moved or no longer identifies the planned source');
+  // Re-read the plan from the remote tag so a local checkout cannot vouch for itself.
+  if (plan.tag_object_sha) {
+    const saved = JSON.parse((await api.request('GET', api.repo(`/git/tags/${plan.tag_object_sha}`))).message);
+    if (saved.source_sha !== plan.source_sha || saved.tag !== plan.tag || saved.version !== plan.version || saved.manifest_sha !== plan.manifest_sha) throw new Error('Remote release tag plan differs');
   }
+  void cwd;
+}
+export function inside(root, path, { existing = true } = {}) {
+  root = realpathSync(root);
+  const value = resolve(root, path);
+  const actual = existing ? realpathSync(value) : value;
+  const rel = relative(root, actual);
+  if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) throw new Error('Release path escapes the workspace');
+  return actual;
 }
 export function artifactVersion(plan, type = plan.type) {
   return type === 'python' ? plan.version.replace(/-preview\.(\d+)$/, '.dev$1') : plan.version;
 }
+export { basename };

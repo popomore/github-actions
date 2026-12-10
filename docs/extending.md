@@ -1,33 +1,18 @@
 # Extend or build on this project
 
-## Integrate another macOS product
+## Add another publisher
 
-Use `release-apple-macos` and implement the local adapter contract rather than
-copying the orchestration. The adapter supplies `setup`, `plan` (legacy mode), `env`, `build`,
-`verify` and `publish` hooks. Keep application identities, minimum OS/architecture,
-signing credentials, updater formats, feeds and build-number allocation with the
-product. The [adapter guide](flows/semantic-release.md#macos-action-configuration) describes
-the exact data exchanged with the shared Action.
+Add a separately named entry point (`release-<kind>/action.yml`) that calls
+`release/src/delivery/action.mjs` with its `RELEASE_TYPE`, and extend the
+`type` switch in [`delivery/action.mjs`](../release/src/delivery/action.mjs)
+with an adapter that takes the resolved plan and source delivery policy. Reuse
+`verifyCheckout`, `readUnit`, `verifyRemoteSource` and `artifacts` from
+[`contract.mjs`](../release/src/contract.mjs) instead of re-implementing source
+or plan checks. A new ecosystem still needs its own validation and immutable
+publication implementation.
 
-Retain the original plan and final signed bytes. An existing tag cannot be
-rebuilt; an expired, ambiguous or mismatched artifact requires recovery. Product
-publishers verify staged downloads before exposing a channel and refuse stale
-updates to Latest. Real signing, installed-app upgrades and platform acceptance
-remain separate validation from unit tests and green CI.
-
-## Add a platform Action or another publisher
-
-Add a separately named entry point with its own parameters, such as a future
-`apple-ios-release/action.yml`; do not add iOS distribution flags to the macOS
-Action. Reuse source verification, scoped version planning, receipt validation
-and artifact lookup from the shared scripts. Platform signing policy is explicit
-in the Action; the macOS entry point declares Developer ID for stable artifacts.
-A new platform still needs its own signing/provisioning and publication checks.
-
-For assets, npm, Python, Rust, image and Cloudflare Worker releases, use the existing typed
-Actions and source-owned delivery policies in [typed integration](flows/semantic-release.md).
-Add product resource and consumer hooks there. A new ecosystem still needs its
-own validation and immutable publication implementation.
+Product resource and consumer hooks (`prepare`, `consume`, `verify`) are
+source-owned scripts selected by the unit's `delivery` policy.
 
 ## Reuse the helpers or maintain a fork
 
@@ -37,9 +22,8 @@ lockfile. There is no published npm package. The public module exports are:
 | Module | Reusable behavior |
 | --- | --- |
 | `@popomore/github-actions/release/planner` | `planUnit`, unit validation and scoped commits. |
-| `@popomore/github-actions/release/tags` | Source-bound tag creation, branch-tip checks and timestamp projection. |
-| `@popomore/github-actions/release/apple` | Branch configuration, token normalization, receipt checks and channel-note recovery. |
-| `@popomore/github-actions/release/apple-pipeline` | CI/main-push validation, plan checks, original-artifact selection and package verification. |
+| `@popomore/github-actions/release/tags` | Source-bound tag creation and branch-tip checks. |
+| `@popomore/github-actions/release/contract` | Plan validation, tag/source resolution and remote verification. |
 
 For example, a custom adapter can plan a unit without creating a tag:
 
@@ -49,12 +33,10 @@ import { planUnit } from '@popomore/github-actions/release/planner';
 const plan = await planUnit({
   manifestPath: '.release/units/app.json',
   repository: 'example/product',
-  preview: true,
+  preview: false,
 });
 ```
 
-Keep the manifest committed and full Git history available. The planner's raw
-`source_sha` / `prerelease` fields differ from the macOS adapter envelope's
-`sourceSha` / `preview`; map them explicitly when building an adapter. A fork
-must update its owner/path/SHA references and metadata, retain the MIT license,
-and cover source, channel, signing-policy and byte-conflict behavior before use.
+Keep the manifest committed. A fork must update its owner/path/SHA references
+and metadata, retain the MIT license, and cover source, channel and
+byte-conflict behavior before use.

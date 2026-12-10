@@ -17,7 +17,7 @@ file mode, commit parent and expected-base checks constrain the update. A
 committed reference alone remains `published`, with runtime acceptance pending.
 
 The source policy, target paths, authorization and selected Action are configured
-by the [flow](../flows/semantic-release.md). This capability does not grant an
+by the [flow](../release-flow.md). This capability does not grant an
 organization permission to bypass its configuration PR policy.
 
 Image-field edits exclude YAML block/quoted scalar content. Only simple block

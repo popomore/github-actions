@@ -33,22 +33,14 @@ accumulated changes. Source version files remain development metadata; packaging
 injects the planned version into the build checkout. No version commit is pushed.
 
 Stable versions are `X.Y.Z`; declared Preview channels use `X.Y.Z-preview.N`.
-In standard `channels` mode, main directly plans and delivers Preview; release
-pushes create Stable plan tags, and the resulting tag push delivers Stable.
-Manual dispatch is read-only. The default `legacy` mode retains previous tag
-producer and Apple CI-dispatch behavior until callers migrate. Maintenance
-feeds remain in those adapters. Promote/backsync release branches with reviewed
+A `prerelease: preview` unit plans and delivers Preview from main pushes; stable
+tags come from an explicit dispatch and its tag push delivers Stable. Manual
+dispatch is read-only unless it is the explicit stable path. Maintenance feeds
+remain with product adapters. Promote/backsync release branches with reviewed
 merge commits and CI on the resulting SHA.
 
-A legacy updater may explicitly use `preview_tag_compatibility: "timestamp"`.
-Its adapter projects the canonical Preview version into its existing timestamp
-tag/asset format and retains `semantic_tag` and `semantic_version` in the
-annotation. This preserves installed-client compatibility; it is not a second
-version generator. Python/PEP 440 projection is likewise a publisher-adapter concern.
-
-Choose one version/tag owner per unit: use `release` for tag-driven downstream
-publication, or the macOS pipeline to tag only after verified signed packages
-exist. Do not run both tag producers for the same unit.
+Python/PEP 440 projection (`X.Y.Z.devN` for preview) is a publisher-adapter
+concern. Choose one version/tag owner per unit: `release` is it.
 
 See [release flow](release-flow.md) for how version planning and concrete
 release Actions compose.
