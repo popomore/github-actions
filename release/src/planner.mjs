@@ -8,25 +8,17 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
-import { previewCompatibilityPlan } from './tags.mjs';
-import { git, gitPaths, matchPaths, validateUnit } from './unit.mjs';
+import { git, digest, sourcePath } from './contract.mjs';
+import { validateUnit, matchPaths } from './unit.mjs';
 
-export { git, validateUnit } from './unit.mjs';
-
-export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export function scopedCommits(cwd, commits, unit) {
-  const matches = matchPaths(unit.paths ?? ['**'], unit.ignore);
+  const matches = matchPaths(unit.paths ?? ['**'], unit.ignore ?? []);
   return commits.filter(commit => {
     if (!/^[a-f0-9]{40}$/.test(commit.hash)) throw new Error('Invalid commit identity');
-    const paths = gitPaths(cwd, 'diff-tree', '--root', '--diff-merges=first-parent', '--no-commit-id', '--name-only', '-r', '--no-renames', '-z', commit.hash);
-    return paths.some(matches);
+    return git(cwd, 'diff-tree', '--root', '--diff-merges=first-parent', '--no-commit-id', '--name-only', '-r', '--no-renames', '-z', commit.hash).split('\0').filter(Boolean).some(matches);
   });
 }
 
-function validateManifestPath(path) {
-  if (typeof path !== 'string' || !path || path.startsWith('/') || path.split('/').includes('..') || /[\r\n:]/.test(path)) throw new Error('Invalid manifest path');
-  return path;
-}
 
 function recordedRelease(cwd, base, unit, preview) {
   const candidates = [];
@@ -36,23 +28,14 @@ function recordedRelease(cwd, base, unit, preview) {
     let saved;
     try { saved = JSON.parse(git(cwd, 'for-each-ref', '--format=%(contents)', `refs/tags/${tag}`)); }
     catch { continue; } // Legacy tags without a stored plan remain history.
-    let semanticTag = tag;
-    if (saved?.kind === 'semantic-release-compatibility') {
-      if (!preview || unit.preview_tag_compatibility !== 'timestamp') continue;
-      const { semantic_tag, semantic_version, ...projection } = saved;
-      saved = { ...projection, kind: 'semantic-release', tag: semantic_tag, version: semantic_version, channel: 'prerelease' };
-      const projected = previewCompatibilityPlan(saved, git(cwd, 'log', '-1', '--format=%ct', base.source_sha));
-      if (projected.tag !== tag || projected.version !== projection.version || projection.channel !== 'timestamp') throw new Error('Legacy preview projection differs from its semantic plan');
-      semanticTag = semantic_tag;
-    }
-    const version = semanticTag.slice(unit.tag_prefix.length);
-    const parsed = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-preview\.[1-9]\d*)?$/.exec(version);
-    if (!semanticTag.startsWith(unit.tag_prefix) || !parsed || Boolean(parsed[4]) !== preview) continue;
     if (saved?.kind !== 'semantic-release') continue;
+    const version = tag.slice(unit.tag_prefix.length);
+    const parsed = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-preview\.[1-9]\d*)?$/.exec(version);
+    if (!parsed || Boolean(parsed[4]) !== preview) continue;
     if (saved.schema !== 1 || saved.versioning !== 'semantic-release' || saved.unit !== base.unit
-        || saved.repository !== base.repository || saved.source_sha !== base.source_sha || saved.tag !== semanticTag || saved.version !== version
+        || saved.repository !== base.repository || saved.source_sha !== base.source_sha || saved.tag !== tag || saved.version !== version
         || saved.channel !== (preview ? 'prerelease' : 'stable') || saved.manifest_path !== base.manifest_path
-        || saved.manifest_sha !== base.manifest_sha || typeof saved.notes !== 'string') throw new Error('Existing release tag has conflicting release provenance');
+        || saved.manifest_sha !== base.manifest_sha || saved.type !== base.type || typeof saved.notes !== 'string') throw new Error('Existing release tag has conflicting release provenance');
     candidates.push(saved);
   }
   if (candidates.length > 1) throw new Error('Multiple release plans at the source; cannot recover a unique identity');
@@ -63,11 +46,10 @@ function recordedRelease(cwd, base, unit, preview) {
 // cannot write to GitHub or the consumer checkout, including credential-free PRs.
 export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = process.env.GITHUB_SHA, repository, preview = false }) {
   if (!/^[a-f0-9]{40}$/.test(sourceSha ?? '') || git(cwd, 'rev-parse', 'HEAD') !== sourceSha) throw new Error('GITHUB_SHA differs from source SHA');
-  if (git(cwd, 'rev-parse', '--is-shallow-repository') !== 'false') throw new Error('Full Git history is required');
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '')) throw new Error('Invalid source repository');
-  validateManifestPath(manifestPath);
+  sourcePath(manifestPath);
   const bytes = execFileSync('git', ['show', `${sourceSha}:${manifestPath}`], { cwd });
-  const unit = validateUnit(JSON.parse(bytes));
+  let unit = validateUnit(JSON.parse(bytes));
   if (preview && unit.prerelease !== 'preview') throw new Error('Unit does not declare a preview channel');
   const root = mkdtempSync(resolve(tmpdir(), 'semantic-release-plan-'));
   const mirror = resolve(root, 'origin.git'), work = resolve(root, 'work');
@@ -80,31 +62,16 @@ export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = 
     // notes and explicitly declared legacy preview projections only in this mirror.
     for (const tag of git(mirror, 'tag', '--list', unit.tag_prefix + '*').split('\n').filter(Boolean)) {
       const canonical = tag.includes('-preview.');
+      if (!canonical) continue;
       let saved;
       try { saved = JSON.parse(git(mirror, 'for-each-ref', '--format=%(contents)', `refs/tags/${tag}`)); }
-      catch { if (canonical) throw new Error('Preview tag lacks a semantic-release plan'); else continue; }
-      const compatibility = saved?.kind === 'semantic-release-compatibility';
-      if (!canonical && !compatibility) continue;
+      catch { throw new Error('Preview tag lacks a semantic-release plan'); }
       const source = git(mirror, 'rev-parse', `refs/tags/${tag}^{commit}`);
-      if (saved.unit !== unit.unit || saved.tag !== tag || saved.repository !== repository || saved.source_sha !== source
-          || saved.manifest_sha !== digest(execFileSync('git', ['show', `${source}:${validateManifestPath(saved.manifest_path)}`], { cwd: mirror })))
+      if (saved.kind !== 'semantic-release' || saved.channel !== 'prerelease' || saved.unit !== unit.unit || saved.tag !== tag || saved.repository !== repository || saved.source_sha !== source
+          || saved.manifest_sha !== digest(execFileSync('git', ['show', `${source}:${sourcePath(saved.manifest_path)}`], { cwd: mirror })))
         throw new Error('Preview tag has conflicting release provenance');
-      let semanticTag = tag;
-      if (compatibility) {
-        if (unit.preview_tag_compatibility !== 'timestamp') throw new Error('Legacy preview projection is not declared');
-        const version = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-preview\.([1-9][0-9]*)$/.exec(saved.semantic_version ?? '');
-        const timestamp = git(mirror, 'log', '-1', '--format=%ct', source);
-        const base = version && version.slice(1, 4).join('.');
-        if (!version || saved.channel !== 'timestamp' || saved.semantic_tag !== unit.tag_prefix + saved.semantic_version
-            || tag !== `${unit.tag_prefix}${base}.${timestamp}-${source.slice(0, 7)}`
-            || saved.version !== `${base}-${timestamp}.g${source.slice(0, 7)}`) throw new Error('Legacy preview projection differs from its semantic plan');
-        semanticTag = saved.semantic_tag;
-        const existing = git(mirror, 'tag', '--list', semanticTag);
-        if (existing && git(mirror, 'rev-parse', `${semanticTag}^{commit}`) !== source) throw new Error('Conflicting semantic preview tags');
-        if (!existing) git(mirror, 'tag', semanticTag, source);
-      } else if (saved.kind !== 'semantic-release' || saved.channel !== 'prerelease') throw new Error('Preview channel differs from its plan');
       git(mirror, '-c', 'user.name=Release planner', '-c', 'user.email=planner@example.invalid',
-        'notes', '--ref', `semantic-release-${semanticTag}`, 'add', '-f', '-m', JSON.stringify({ channels: ['preview'] }), source);
+        'notes', '--ref', `semantic-release-${tag}`, 'add', '-f', '-m', JSON.stringify({ channels: ['preview'] }), source);
     }
     // A local stable reference gives core its required stable line while existing
     // products keep their approved real branches and promotion controls.
@@ -136,8 +103,7 @@ export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = 
     const result = await semanticRelease({ ci: false, dryRun: true, repositoryUrl: pathToFileURL(mirror).href,
       branches: preview ? [{ name: stable, channel: false }, { name: unit.branch, channel: 'preview', prerelease: 'preview' }] : [{ name: unit.branch, channel: false }],
       tagFormat: unit.tag_prefix + '${version}', plugins: [plugin] }, { cwd: work, env, stdout: quiet, stderr: quiet });
-    const base = { schema: 1, unit: unit.unit, source_sha: sourceSha, repository, manifest_path: manifestPath,
-      manifest_sha: digest(bytes), versioning: 'semantic-release' };
+    const base = { schema: 1, unit: unit.unit, type: unit.type, source_sha: sourceSha, repository, manifest_path: manifestPath, manifest_sha: digest(bytes), versioning: 'semantic-release' };
     if (!result?.nextRelease) {
       const saved = recordedRelease(mirror, base, unit, preview);
       return saved ? { ...saved, ...base, status: 'exists', created: false } : { ...base, status: 'unchanged', tag: '', created: false };

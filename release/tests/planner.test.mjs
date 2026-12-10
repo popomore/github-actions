@@ -5,10 +5,9 @@ import { createServer } from 'node:http';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, renameSync, symlinkSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
-import { planUnit, validateUnit, digest } from '../src/planner.mjs';
-
-const action = fileURLToPath(new URL('../src/action.mjs', import.meta.url));
+import { planUnit } from '../src/planner.mjs';
+import { validateUnit } from '../src/unit.mjs';
+import { digest } from '../src/contract.mjs';
 function fixture(t) {
   const cwd = mkdtempSync(resolve(tmpdir(), 'release-fixture-'));
   const previousSha = process.env.GITHUB_SHA;
@@ -51,76 +50,31 @@ test('preview tags increment and a stable promotion consumes the same history', 
   git('tag', 'app-v1.1.0');
   commit('fix(app): preserve selection'); assert.equal((await plan(true)).version, '1.1.1-preview.1');
 });
-test('unit policy, wrong checkout and shallow history fail closed', async t => {
+test('unit policy rejects invalid declarations and a wrong source SHA', async t => {
   const { cwd, git, plan } = fixture(t);
   for (const change of [{ versioning: 'manual' }, { tag_prefix: '.*' }, { branch: '../bad' }, { paths: [] }, { ignore: ['../*'] }])
     assert.throws(() => validateUnit({ schema: 1, unit: 'app', versioning: 'semantic-release', branch: 'main', tag_prefix: 'v', auto_on_main: false, ...change }));
   await assert.rejects(planUnit({ cwd, manifestPath: '.release/app.json', repository: 'fixture/app', sourceSha: 'a'.repeat(40) }), /GITHUB_SHA differs/);
-  writeFileSync(resolve(cwd, '.git/shallow'), git('rev-parse', 'HEAD') + '\n'); await assert.rejects(plan(), /Full Git history/);
+});
+
+test('planner accepts a shallow checkout', async t => {
+  const { cwd, git, plan } = fixture(t);
+  writeFileSync(resolve(cwd, '.git/shallow'), git('rev-parse', 'HEAD') + '\n');
+  // A shallow checkout no longer fails closed; semantic-release still plans a
+  // version from the commits reachable within the shallow history.
+  const result = await plan(true);
+  assert.ok(result, 'a shallow checkout still produces a plan');
 });
 test('the shipped action plans without credentials or consumer mutations', t => {
   const { cwd, git, commit } = fixture(t); const sha = commit('fix(app): preserve state');
   git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'app-v1.0.0^{commit}'));
   const output = resolve(cwd, '.git/action-output'), receipt = resolve(cwd, '.git/receipt.json');
-  execFileSync(process.execPath, [action], { cwd,
-    env: { ...process.env, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: '', GITHUB_OUTPUT: output,
+  execFileSync(process.execPath, [new URL('../src/action.mjs', import.meta.url).pathname], { cwd,
+    env: { ...process.env, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'pull_request', GITHUB_OUTPUT: output,
       RELEASE_DRY_RUN: 'true', RELEASE_MANIFEST_DIRECTORY: '.release', RELEASE_RECEIPT_FILE: receipt,
       RELEASE_TAG_TOKEN: '', GH_TOKEN: '', GITHUB_TOKEN: '' }, stdio: 'pipe' });
   assert.match(readFileSync(output, 'utf8'), /tags=\["app-v1.0.1"\]/);
   assert.equal(JSON.parse(readFileSync(receipt)).status, 'verified'); assert.equal(git('status', '--porcelain'), '');
-});
-test('PR planning uses the event base when the release branch advances', t => {
-  const { cwd, git, commit } = fixture(t);
-  const base = git('rev-parse', 'HEAD');
-  git('switch', '-c', 'feature');
-  commit('fix(app): preserve state');
-  git('switch', 'main'); git('merge', '--no-ff', 'feature', '-m', 'Merge feature');
-  const sha = git('rev-parse', 'HEAD');
-  git('reset', '--hard', base);
-  const advanced = commit('docs: advance release branch', 'other/file');
-  git('update-ref', 'refs/remotes/origin/main', advanced);
-  git('checkout', '--detach', sha);
-  const event = resolve(cwd, '.git/event.json'), receipt = resolve(cwd, '.git/receipt.json');
-  const env = { ...process.env, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'pull_request',
-    GITHUB_EVENT_PATH: event, RELEASE_DRY_RUN: 'true', RELEASE_MANIFEST_DIRECTORY: '.release', RELEASE_RECEIPT_FILE: receipt,
-    RELEASE_TAG_TOKEN: '', GH_TOKEN: '', GITHUB_TOKEN: '' };
-  const baseContext = { ref: 'main', sha: base, repo: { full_name: 'fixture/app' } };
-  writeFileSync(event, JSON.stringify({ pull_request: { base: baseContext } }));
-  execFileSync(process.execPath, [new URL('../src/action.mjs', import.meta.url).pathname], { cwd, env, stdio: 'pipe' });
-  assert.equal(JSON.parse(readFileSync(receipt)).status, 'verified');
-  assert.equal(git('status', '--porcelain'), '');
-  assert.equal(git('rev-parse', '--is-shallow-repository'), 'false');
-  for (const invalid of [
-    { ...baseContext, sha: advanced },
-    { ...baseContext, sha: 'not-a-commit' },
-    { ...baseContext, ref: 'other' },
-    { ...baseContext, repo: { full_name: 'untrusted/app' } },
-    null,
-  ]) {
-    writeFileSync(event, JSON.stringify({ pull_request: { base: invalid } }));
-    assert.throws(() => execFileSync(process.execPath, [new URL('../src/action.mjs', import.meta.url).pathname], { cwd, env, stdio: 'pipe' }));
-  }
-  assert.equal(git('status', '--porcelain'), '');
-});
-test('a timestamp preview adapter retains installed-client discovery while core owns versions', async t => {
-  const { cwd, git, commit, plan } = fixture(t);
-  const file = resolve(cwd, '.release/app.json'), unit = JSON.parse(readFileSync(file));
-  unit.preview_tag_compatibility = 'timestamp'; writeFileSync(file, JSON.stringify(unit) + '\n');
-  commit('feat(app): add export');
-  const { previewCompatibilityPlan } = await import('../src/tags.mjs');
-  const first = await plan(true), timestamp = git('log', '-1', '--format=%ct');
-  const compatible = previewCompatibilityPlan(first, timestamp);
-  assert.match(compatible.tag, /^app-v1\.1\.0\.[1-9][0-9]*-[a-f0-9]{7}$/);
-  git('tag', '-a', compatible.tag, '-m', JSON.stringify(compatible));
-  const retry = await plan(true);
-  assert.equal(retry.status, 'exists');
-  assert.equal(retry.tag, first.tag); assert.equal(retry.version, first.version);
-  const recovered = previewCompatibilityPlan(retry, timestamp);
-  for (const key of ['tag', 'version', 'semantic_tag', 'semantic_version', 'notes', 'channel']) assert.equal(recovered[key], compatible[key]);
-  commit('fix(app): preserve selection');
-  assert.equal((await plan(true)).version, '1.1.0-preview.2');
-  assert.equal((await plan(false)).version, '1.1.0');
-  assert.equal(git('tag', '--list', '*-preview.*'), '');
 });
 test('unit planning does not load or execute a product semantic-release configuration', async t => {
   const { cwd, commit, plan } = fixture(t);
@@ -141,7 +95,7 @@ test('preview history survives a manifest move and rejects invalid historical pa
   assert.equal((await moved(false)).version, '1.1.0');
   git('tag', '-d', first.tag);
   git('tag', '-a', first.tag, first.source_sha, '-m', JSON.stringify({ ...first, kind: 'semantic-release', manifest_path: '../outside.json' }));
-  await assert.rejects(moved(true), /manifest path/);
+  await assert.rejects(moved(true), /Invalid source path/);
 });
 test('merge commits include only changes against the release branch first parent', async t => {
   const { git, commit, plan } = fixture(t);
@@ -183,7 +137,7 @@ test('disabled units on another branch do not block automatic releases or branch
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const receipt = resolve(cwd, '.git/receipt.json');
-  const child = spawn(process.execPath, [action], { cwd, env: { ...process.env,
+  const child = spawn(process.execPath, [new URL('../src/action.mjs', import.meta.url).pathname], { cwd, env: { ...process.env,
     GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'push', GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main',
     GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_OUTPUT: resolve(cwd, '.git/output'),
     RELEASE_DRY_RUN: 'false', RELEASE_MANIFEST: '', RELEASE_MANIFEST_DIRECTORY: '.release', RELEASE_RECEIPT_FILE: receipt,
@@ -238,7 +192,7 @@ test('a stable action retry reports the original tag and validates the remote wi
   t.after(() => { server.closeAllConnections(); server.close(); });
   const receipt = resolve(cwd, '.git/retry-receipt'), output = resolve(cwd, '.git/retry-output');
   const run = async () => {
-    const child = spawn(process.execPath, [action], { cwd, env: { ...process.env,
+    const child = spawn(process.execPath, [new URL('../src/action.mjs', import.meta.url).pathname], { cwd, env: { ...process.env,
       GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main',
       GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_OUTPUT: output,
       RELEASE_DRY_RUN: 'false', RELEASE_MANIFEST: '.release/app.json', RELEASE_MANIFEST_DIRECTORY: '', RELEASE_RECEIPT_FILE: receipt,

@@ -1,0 +1,65 @@
+name: Release assets
+description: Deliver one source-bound assets release, including its configured preparation, consumption and verification.
+inputs:
+  plan:
+    description: JSON release plan resolved from the annotated tag by release-source.
+    required: true
+  files:
+    description: Optional JSON array of explicit built files; defaults to the source delivery policy.
+  check-existing:
+    description: Only inspect whether the distribution already has a complete release for this plan; emits exists and complete.
+    default: 'false'
+  notes-file:
+    description: Optional runtime release notes file; overrides the source delivery policy's notes_file and the planned notes.
+  repository:
+    description: Optional distribution repository (owner/repo); overrides the source delivery policy's repository.
+  draft-only:
+    description: Create or repair the draft release without publishing it; the workflow publishes after its own verification.
+    default: 'false'
+  dry-run:
+    description: Validate without remote writes or resource hooks. Build tools must be installed by the product.
+    default: 'true'
+  source-token:
+    description: Source-repository credential for provenance and Preview identity tags; independent of distribution credentials.
+    default: ${{ github.token }}
+  token:
+    description: Explicitly scoped workflow token for GitHub publication.
+    default: ${{ github.token }}
+  receipt-file:
+    description: Optional output receipt path.
+outputs:
+  status:
+    description: verified, published, deployed, partial or failed; runtime acceptance is separate.
+    value: ${{ steps.delivery.outputs.status }}
+  exists:
+    description: With check-existing, whether the distribution already has this release.
+    value: ${{ steps.delivery.outputs.exists }}
+  complete:
+    description: With check-existing, whether every planned asset is present with matching bytes.
+    value: ${{ steps.delivery.outputs.complete }}
+  receipt:
+    description: Delivery and runtime evidence receipt file.
+    value: ${{ steps.delivery.outputs.receipt }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '26.13.0'
+        package-manager-cache: false
+    - id: delivery
+      shell: bash
+      env:
+        RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
+        RELEASE_TYPE: assets
+        RELEASE_PLAN: ${{ inputs.plan }}
+        RELEASE_FILES: ${{ inputs.files }}
+        RELEASE_CHECK_EXISTING: ${{ inputs.check-existing }}
+        RELEASE_NOTES_FILE: ${{ inputs.notes-file }}
+        RELEASE_REPOSITORY: ${{ inputs.repository }}
+        RELEASE_DRAFT_ONLY: ${{ inputs.draft-only }}
+        RELEASE_DRY_RUN: ${{ inputs.dry-run }}
+        RELEASE_TOKEN: ${{ inputs.token }}
+        RELEASE_SOURCE_TOKEN: ${{ inputs.source-token }}
+        RELEASE_RECEIPT_FILE: ${{ inputs.receipt-file }}
+      run: node "$RELEASE_ACTION_ROOT/release/src/delivery/action.mjs"

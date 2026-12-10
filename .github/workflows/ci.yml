@@ -39,6 +39,11 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm check
       - run: pnpm test
+      - name: Verify Python distribution metadata
+        run: |
+          python3 -m venv "$RUNNER_TEMP/release-python-check"
+          "$RUNNER_TEMP/release-python-check/bin/pip" install packaging==25.0
+          "$RUNNER_TEMP/release-python-check/bin/python" release/tests/test_release_python.py
       - name: Verify the release action without tag writes
         uses: ./release
         with:

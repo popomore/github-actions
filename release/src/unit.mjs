@@ -1,9 +1,5 @@
-import { execFileSync } from 'node:child_process';
-
-export function git(cwd, ...args) {
-  try { return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd(); }
-  catch { throw new Error(`Git operation failed: ${args[0]}`); }
-}
+import { git } from './contract.mjs';
+export { git };
 function pathPattern(value) {
   if (typeof value !== 'string' || !value || value.startsWith('/') || value.startsWith('!') || value.includes('..') || /[\r\n]/.test(value)) throw new Error('Invalid release path pattern');
   let source = '^';
@@ -23,7 +19,6 @@ export function validateUnit(unit) {
       || !/^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?v$/.test(unit.tag_prefix ?? '')
       || !/^[\w./-]+$/.test(unit.branch ?? '') || unit.branch.startsWith('-') || unit.branch.includes('..')
       || typeof unit.auto_on_main !== 'boolean') throw new Error('Invalid semantic-release unit');
-  if (unit.preview_tag_compatibility !== undefined && unit.preview_tag_compatibility !== 'timestamp') throw new Error('Unsupported preview compatibility format');
   if (unit.prerelease !== undefined && unit.prerelease !== 'preview') throw new Error('Only the preview prerelease channel is supported');
   if (unit.paths !== undefined && (!Array.isArray(unit.paths) || !unit.paths.length)) throw new Error('Release paths must be a nonempty list');
   if (unit.ignore !== undefined && !Array.isArray(unit.ignore)) throw new Error('Release ignore must be a list');

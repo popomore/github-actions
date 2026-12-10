@@ -1,6 +1,9 @@
-name: Release
-description: Plan scoped Conventional Commit releases and create immutable source-bound tags.
+name: Semantic release tags
+description: Plan scoped Conventional Commit releases and create immutable annotated source-bound tags.
 inputs:
+  token:
+    description: Workflow token for channel preview planning and stable plan reads. Stable tag production requires tag-token.
+    default: ${{ github.token }}
   registry-url:
     description: npm registry for tool bootstrap and engine dependencies; defaults to the GitHub-hosted runner registry.
     default: https://registry.npmjs.org/
@@ -19,6 +22,18 @@ inputs:
   receipt-file:
     description: Optional receipt path.
 outputs:
+  unit-type:
+    description: One selected unit kind; git means tag-only flow with no concrete publisher.
+    value: ${{ steps.release.outputs.unit-type }}
+  release:
+    description: Whether any selected unit releases.
+    value: ${{ steps.release.outputs.release }}
+  channel:
+    description: preview or stable for one selected unit.
+    value: ${{ steps.release.outputs.channel }}
+  plans:
+    description: JSON unit plan file and checksum list.
+    value: ${{ steps.release.outputs.plans }}
   tag:
     description: Planned tag when exactly one unit releases.
     value: ${{ steps.release.outputs.tag }}
@@ -75,6 +90,7 @@ runs:
       shell: bash
       env:
         RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
+        RELEASE_TOKEN: ${{ inputs.token }}
         RELEASE_MANIFEST_DIRECTORY: ${{ inputs.manifest-directory }}
         RELEASE_MANIFEST: ${{ inputs.manifest }}
         RELEASE_EXCLUDE_UNITS: ${{ inputs.exclude-units }}

@@ -1,0 +1,48 @@
+name: Release image
+description: Deliver one source-bound image release, including its configured preparation, consumption and verification.
+inputs:
+  plan:
+    description: JSON release plan resolved from the annotated tag by release-source.
+    required: true
+  dry-run:
+    description: Validate without remote writes or resource hooks. Build tools must be installed by the product.
+    default: 'true'
+  source-token:
+    description: Source-repository credential for provenance and Preview identity tags; independent of distribution credentials.
+    default: ${{ github.token }}
+  token:
+    description: Explicitly scoped workflow token for GitHub publication.
+    default: ${{ github.token }}
+  gitops-token:
+    description: Optional separately scoped token for source-approved image GitOps updates.
+  receipt-file:
+    description: Optional output receipt path.
+outputs:
+  status:
+    description: verified, published, deployed, partial or failed; a GitOps commit alone is published.
+    value: ${{ steps.delivery.outputs.status }}
+  receipt:
+    description: Delivery and runtime evidence receipt file.
+    value: ${{ steps.delivery.outputs.receipt }}
+  image-ref:
+    description: Immutable image digest reference when applicable.
+    value: ${{ steps.delivery.outputs.image-ref }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '26.13.0'
+        package-manager-cache: false
+    - id: delivery
+      shell: bash
+      env:
+        RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
+        RELEASE_TYPE: image
+        RELEASE_PLAN: ${{ inputs.plan }}
+        RELEASE_DRY_RUN: ${{ inputs.dry-run }}
+        RELEASE_TOKEN: ${{ inputs.token }}
+        RELEASE_SOURCE_TOKEN: ${{ inputs.source-token }}
+        RELEASE_GITOPS_TOKEN: ${{ inputs.gitops-token }}
+        RELEASE_RECEIPT_FILE: ${{ inputs.receipt-file }}
+      run: node "$RELEASE_ACTION_ROOT/release/src/delivery/action.mjs"

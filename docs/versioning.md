@@ -11,12 +11,10 @@ within its introducing PR.
 
 The repository's own policy is
 [`.release/units/github-actions.json`](../.release/units/github-actions.json).
-`auto_on_main` is currently **false**: merging to main does not automatically
-create a version tag. Use the **Release tags** workflow to inspect its default
-dry-run, then explicitly dispatch with `dry-run: false` when releasing. This
-workflow creates the annotated version tag; it does not publish an npm package
-or automatically create a GitHub Release page. `package.json`'s `0.0.0` is
-development metadata, not a version counter to bump by hand.
+`auto_on_main` and `auto_on_release` are currently **false**. The **Release**
+workflow can inspect a read-only plan; automatic release enabling is a separate
+product decision. Git tags are the distribution endpoint, with no npm package
+or empty Release page. `package.json`'s `0.0.0` remains development metadata.
 
 ## Versions of products using the Actions
 
@@ -35,20 +33,14 @@ accumulated changes. Source version files remain development metadata; packaging
 injects the planned version into the build checkout. No version commit is pushed.
 
 Stable versions are `X.Y.Z`; declared Preview channels use `X.Y.Z-preview.N`.
-The generic tag Action respects `auto_on_main` on branch pushes and plans stable
-versions on explicit dispatch. Maintenance ranges and release promotion belong
-to the product's declared branch policy. Promote and backsync Apple release
-branches with reviewed merge commits and CI on the resulting SHA.
+A `prerelease: preview` unit plans and delivers Preview from main pushes; stable
+tags come from an explicit dispatch and its tag push delivers Stable. Manual
+dispatch is read-only unless it is the explicit stable path. Maintenance feeds
+remain with product adapters. Promote/backsync release branches with reviewed
+merge commits and CI on the resulting SHA.
 
-A legacy updater may explicitly use `preview_tag_compatibility: "timestamp"`.
-Its adapter projects the canonical Preview version into its existing timestamp
-tag/asset format and retains `semantic_tag` and `semantic_version` in the
-annotation. This preserves installed-client compatibility; it is not a second
-version generator. Python/PEP 440 projection is likewise a publisher-adapter concern.
-
-Choose one version/tag owner per unit: use `release` for tag-driven downstream
-publication, or the macOS pipeline to tag only after verified signed packages
-exist. Do not run both tag producers for the same unit.
+Python/PEP 440 projection (`X.Y.Z.devN` for preview) is a publisher-adapter
+concern. Choose one version/tag owner per unit: `release` is it.
 
 See [release flow](release-flow.md) for how version planning and concrete
 release Actions compose.
