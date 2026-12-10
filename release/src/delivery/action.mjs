@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validatePlan, verifyCheckout, verifyRemoteSource, readUnit, sourcePath, git, digest, artifactVersion } from '../contract.mjs';
 import { artifacts, command, inside } from './files.mjs';
-import { publishAssets } from './assets.mjs';
+import { publishAssets, inspectRelease } from './assets.mjs';
 import { publishNpm, publishPython, releaseImage, releaseWorker, workerArgs } from './adapters.mjs';
 import { imageGitopsPolicy, updateImageGitops } from './image-gitops.mjs';
 import { githubGitopsApi } from './gitops-api.mjs';
@@ -47,7 +47,7 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
       || !Array.isArray(result.checks) || !result.checks.length || result.checks.some(row => typeof row.name !== 'string' || !row.name || row.passed !== true))) throw new Error('Runtime verification requires an observed revision and passing business checks');
   return result;
 }
-export async function deliver({ type, plan: inputPlan, planFile, files: selectedFiles, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
+export async function deliver({ type, plan: inputPlan, planFile, files: selectedFiles, checkExisting = false, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
   if (!['assets', 'npm', 'python', 'image', 'cloudflare-worker'].includes(type)) throw new Error('Unsupported delivery type');
   // The plan is the identity resolved by the release-source step (or its receipt
   // file). It is re-validated against the checkout and the source manifest here;
@@ -58,6 +58,16 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   const { unit } = readUnit(cwd, plan.source_sha, plan.manifest_path);
   if (unit.unit !== plan.unit || unit.type !== type || unit.manifest_sha !== plan.manifest_sha) throw new Error('Release plan differs from its source unit');
   const policy = deliveryPolicy(unit, plan);
+  if (checkExisting) {
+    if (type !== 'assets' || dryRun) throw new Error('check-existing is an assets publication check');
+    const target = await inspectRelease({ plan, token, repository: policy.repository ?? plan.repository, apiUrl: env.GITHUB_API_URL, fetchImpl });
+    const file = resolve(receiptFile || resolve(env.RUNNER_TEMP || cwd, `release-${type}-${plan.unit}-${plan.source_sha}.json`));
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ ...plan, status: 'verified', artifacts: [], target, dry_run: false }, null, 2) + '\n');
+    if (env.GITHUB_OUTPUT) for (const [key, value] of Object.entries({ status: 'verified', receipt: file, exists: String(target.exists), complete: String(target.complete), tag: plan.tag, version: plan.version, 'source-sha': plan.source_sha })) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
+    console.log(JSON.stringify({ unit: plan.unit, exists: target.exists, complete: target.complete }));
+    return target;
+  }
   const workers = type === 'cloudflare-worker' ? workerTargets(policy).map(row => ({ ...row, directory: inside(cwd, row.directory), root: cwd, config: row.config ?? '', dryRun })) : [];
   workers.forEach(workerArgs);
   const imagePolicy = type === 'image' ? imageGitopsPolicy(policy.gitops, plan, policy.image) : null;
@@ -140,7 +150,7 @@ export async function main(env = process.env) {
   const dryRun = env.RELEASE_DRY_RUN || 'true';
   if (!['true', 'false'].includes(dryRun)) throw new Error('dry-run must be boolean');
   return deliver({ type: env.RELEASE_TYPE, planFile: env.RELEASE_PLAN_FILE, plan: env.RELEASE_PLAN ? JSON.parse(env.RELEASE_PLAN) : undefined,
-    files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
+    files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, checkExisting: env.RELEASE_CHECK_EXISTING === 'true', dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
     sourceToken: env.RELEASE_SOURCE_TOKEN || env.RELEASE_TOKEN, gitopsToken: env.RELEASE_GITOPS_TOKEN, receiptFile: env.RELEASE_RECEIPT_FILE, env });
 }
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1; });
