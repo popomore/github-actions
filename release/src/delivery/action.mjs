@@ -47,7 +47,7 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
       || !Array.isArray(result.checks) || !result.checks.length || result.checks.some(row => typeof row.name !== 'string' || !row.name || row.passed !== true))) throw new Error('Runtime verification requires an observed revision and passing business checks');
   return result;
 }
-export async function deliver({ type, plan: inputPlan, planFile, files: selectedFiles, notes: noteOverride, checkExisting = false, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
+export async function deliver({ type, plan: inputPlan, planFile, files: selectedFiles, repository: repositoryOverride, notes: noteOverride, checkExisting = false, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
   if (!['assets', 'npm', 'python', 'image', 'cloudflare-worker'].includes(type)) throw new Error('Unsupported delivery type');
   // The plan is the identity resolved by the release-source step (or its receipt
   // file). It is re-validated against the checkout and the source manifest here;
@@ -60,7 +60,7 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   const policy = deliveryPolicy(unit, plan);
   if (checkExisting) {
     if (type !== 'assets' || dryRun) throw new Error('check-existing is an assets publication check');
-    const target = await inspectRelease({ plan, token, repository: policy.repository ?? plan.repository, apiUrl: env.GITHUB_API_URL, fetchImpl });
+    const target = await inspectRelease({ plan, token, repository: repositoryOverride ?? policy.repository ?? plan.repository, apiUrl: env.GITHUB_API_URL, fetchImpl });
     const file = resolve(receiptFile || resolve(env.RUNNER_TEMP || cwd, `release-${type}-${plan.unit}-${plan.source_sha}.json`));
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify({ ...plan, status: 'verified', artifacts: [], target, dry_run: false }, null, 2) + '\n');
@@ -97,7 +97,7 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
     value.artifacts = files.map(({ path, ...entry }) => entry);
     writeAttempted = !dryRun;
     if (type === 'assets') {
-      const repository = policy.repository ?? plan.repository;
+      const repository = repositoryOverride ?? policy.repository ?? plan.repository;
       // Notes come from a runtime file built by the workflow, a source-owned file, or the planned changelog.
       const notes = noteOverride ?? (policy.notes_file ? git(cwd, 'show', `${plan.source_sha}:${sourcePath(policy.notes_file)}`) : plan.notes);
       if (repository !== plan.repository && !String(notes ?? '').trim()) throw new Error('Public distribution requires explicit public notes');
@@ -150,7 +150,7 @@ export async function main(env = process.env) {
   const dryRun = env.RELEASE_DRY_RUN || 'true';
   if (!['true', 'false'].includes(dryRun)) throw new Error('dry-run must be boolean');
   return deliver({ type: env.RELEASE_TYPE, planFile: env.RELEASE_PLAN_FILE, plan: env.RELEASE_PLAN ? JSON.parse(env.RELEASE_PLAN) : undefined,
-    files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, notes: env.RELEASE_NOTES_FILE ? readFileSync(env.RELEASE_NOTES_FILE, 'utf8') : undefined, checkExisting: env.RELEASE_CHECK_EXISTING === 'true', dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
+    files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, repository: env.RELEASE_REPOSITORY || undefined, notes: env.RELEASE_NOTES_FILE ? readFileSync(env.RELEASE_NOTES_FILE, 'utf8') : undefined, checkExisting: env.RELEASE_CHECK_EXISTING === 'true', dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
     sourceToken: env.RELEASE_SOURCE_TOKEN || env.RELEASE_TOKEN, gitopsToken: env.RELEASE_GITOPS_TOKEN, receiptFile: env.RELEASE_RECEIPT_FILE, env });
 }
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1; });
