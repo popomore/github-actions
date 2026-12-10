@@ -1,22 +1,18 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { planUnit, validateUnit, git } from './planner.mjs';
+import { planUnit } from './planner.mjs';
+import { readReleaseUnits, git } from './unit.mjs';
 import { createTag, verifyBranchTip } from './tags.mjs';
 const input = (name, fallback = '') => process.env[`RELEASE_${name.toUpperCase().replaceAll('-', '_')}`] || fallback;
 try {
   const cwd = process.cwd(), sourceSha = process.env.GITHUB_SHA, dryRun = input('dry-run', 'true');
   if (!['true', 'false'].includes(dryRun)) throw new Error('dry-run must be boolean');
   const directory = input('manifest-directory'), single = input('manifest');
-  if (Boolean(directory) === Boolean(single)) throw new Error('Select exactly one manifest or manifest-directory');
   if ([directory, single].filter(Boolean).some(path => path.startsWith('/') || path.split('/').includes('..') || /[\r\n:*?\[\]\\]/.test(path))) throw new Error('Invalid manifest selection');
   const excluded = JSON.parse(input('exclude-units', '[]'));
   if (!Array.isArray(excluded) || excluded.some(value => typeof value !== 'string') || new Set(excluded).size !== excluded.length || single && excluded.length) throw new Error('Invalid excluded units');
-  const paths = single ? [single] : git(cwd, 'ls-tree', '-r', '--name-only', sourceSha, '--', directory).split('\n').filter(path => path.endsWith('.json'));
-  const units = paths.map(path => ({ path, unit: validateUnit(JSON.parse(git(cwd, 'show', `${sourceSha}:${path}`))) }));
-  if (!units.length) throw new Error('No release units selected');
+  const units = readReleaseUnits(cwd, sourceSha, single, directory);
   for (const name of excluded) if (!units.some(item => item.unit.unit === name)) throw new Error(`Unknown excluded unit: ${name}`);
-  for (let i = 0; i < units.length; i++) for (let j = i + 1; j < units.length; j++)
-    if (units[i].unit.unit === units[j].unit.unit || units[i].unit.tag_prefix.startsWith(units[j].unit.tag_prefix) || units[j].unit.tag_prefix.startsWith(units[i].unit.tag_prefix)) throw new Error('Release units require unique non-overlapping tag prefixes');
   const selected = units.filter(item => !excluded.includes(item.unit.unit));
   if (!selected.length) throw new Error('At least one unit must remain selected');
   const automatic = process.env.GITHUB_EVENT_NAME === 'push';

@@ -5,7 +5,9 @@ import { createServer } from 'node:http';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, renameSync, symlinkSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { planUnit, validateUnit, digest } from '../src/planner.mjs';
+import { planUnit } from '../src/planner.mjs';
+import { validateUnit } from '../src/unit.mjs';
+import { digest } from '../src/contract.mjs';
 function fixture(t) {
   const cwd = mkdtempSync(resolve(tmpdir(), 'release-fixture-'));
   const previousSha = process.env.GITHUB_SHA;
@@ -93,7 +95,7 @@ test('preview history survives a manifest move and rejects invalid historical pa
   assert.equal((await moved(false)).version, '1.1.0');
   git('tag', '-d', first.tag);
   git('tag', '-a', first.tag, first.source_sha, '-m', JSON.stringify({ ...first, kind: 'semantic-release', manifest_path: '../outside.json' }));
-  await assert.rejects(moved(true), /manifest path/);
+  await assert.rejects(moved(true), /Invalid source path/);
 });
 test('merge commits include only changes against the release branch first parent', async t => {
   const { git, commit, plan } = fixture(t);

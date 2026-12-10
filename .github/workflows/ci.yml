@@ -3,17 +3,24 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  changes:
+    uses: ./.github/workflows/change-scope.yml
+    with:
+      ci-config: .github/change-scope.json
   test:
+    needs: changes
+    if: needs.changes.outputs.ci && needs.changes.outputs.ci != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: ${{ fromJSON(needs.changes.outputs.ci) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -42,3 +49,23 @@ jobs:
         with:
           manifest: .release/units/github-actions.json
           dry-run: 'true'
+  gate:
+    name: CI gate
+    needs: [changes, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SCOPE_RESULT: ${{ needs.changes.result }}
+      CI_TARGETS: ${{ needs.changes.outputs.ci }}
+      TEST_RESULT: ${{ needs.test.result }}
+    steps:
+      - name: Check selected CI results
+        run: |
+          printf 'Scope: %s, CI targets: %s, tests: %s\n' "$SCOPE_RESULT" "$CI_TARGETS" "$TEST_RESULT"
+          [[ "$SCOPE_RESULT" == success && -n "$CI_TARGETS" ]]
+          if [[ "$CI_TARGETS" == '[]' ]]; then
+            [[ "$TEST_RESULT" == skipped ]]
+          else
+            [[ "$TEST_RESULT" == success ]]
+          fi

@@ -14,7 +14,7 @@
     "./release/contract": "./release/src/contract.mjs"
   },
   "scripts": {
-    "test": "node --test release/tests/*.test.mjs",
+    "test": "node --test change-scope/*.test.mjs release/tests/*.test.mjs",
     "check": "node release/check.mjs"
   },
   "dependencies": {

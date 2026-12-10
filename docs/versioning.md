@@ -2,7 +2,7 @@
 
 ## Versions of this repository
 
-Both Actions and the JavaScript helpers share one repository version,
+The Actions and JavaScript helpers share one repository version,
 `vX.Y.Z`. Consumers still pin immutable commit SHAs rather than moving aliases.
 API-compatible additions use minor versions; fixes use patch versions; changing
 an existing Action path, input/output contract or exported helper incompatibly

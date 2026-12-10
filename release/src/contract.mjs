@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { basename, isAbsolute, relative, resolve } from 'node:path';
 import { GitHub } from './delivery/github.mjs';
+import { validateUnit } from './unit.mjs';
 
 export const TYPES = ['assets', 'npm', 'python', 'image', 'cloudflare-worker'];
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -18,7 +19,7 @@ export function git(cwd, ...args) {
   catch (error) { const detail = String(error.stderr || '').trim().slice(-2048); throw new Error(`Git operation failed: ${args[0]}${detail ? `\n${detail}` : ''}`); }
 }
 export function sourcePath(value) {
-  if (typeof value !== 'string' || !value || value.startsWith('/') || value.split('/').some(p => !p || p === '.' || p === '..') || /[\r\n:\\]/.test(value)) throw new Error('Invalid source path');
+  if (typeof value !== 'string' || !value || value.startsWith('/') || value.split('/').some(p => !p || p === '.' || p === '..') || /[\r\n:\\]/.test(value)) throw new Error('Invalid source path: must be a relative path without ..');
   return value;
 }
 export function fullSha(value) {
@@ -42,12 +43,8 @@ export function readUnit(cwd, sourceSha, manifestPath) {
   const bytes = gitRaw(cwd, 'show', `${sourceSha}:${sourcePath(manifestPath)}`);
   let unit;
   try { unit = JSON.parse(bytes); } catch { throw new Error(`Invalid JSON in ${manifestPath} at ${sourceSha}`); }
-  if (unit.schema !== 1 || unit.versioning !== 'semantic-release' || !TYPES.includes(unit.type)
-      || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(unit.unit ?? '') || typeof unit.branch !== 'string' || !/^[\w./-]+$/.test(unit.branch) || unit.branch.startsWith('-') || unit.branch.includes('..')
-      || typeof unit.tag_prefix !== 'string' || !/^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?v$/.test(unit.tag_prefix)
-      || typeof unit.auto_on_main !== 'boolean' || (unit.prerelease !== undefined && unit.prerelease !== 'preview')) throw new Error('Invalid release unit manifest');
-  if (unit.paths !== undefined && (!Array.isArray(unit.paths) || !unit.paths.length || unit.paths.some(path => typeof path !== 'string' || !path || path.startsWith('!') || path.startsWith('/') || path.includes('..') || /[\r\n]/.test(path)))) throw new Error('paths must be nonempty relative scope patterns');
-  if (unit.ignore !== undefined && (!Array.isArray(unit.ignore) || unit.ignore.some(path => typeof path !== 'string' || !path || path.startsWith('!') || path.startsWith('/') || path.includes('..') || /[\r\n]/.test(path)))) throw new Error('ignore must be relative scope patterns');
+  validateUnit(unit);
+  if (!TYPES.includes(unit.type)) throw new Error(`Unsupported release unit type: ${unit.type}`);
   return { unit, manifestSha: digest(bytes) };
 }
 export function validatePlan(plan) {
