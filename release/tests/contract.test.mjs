@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'nod
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { planUnit } from '../src/planner.mjs';
-import { resolveSource, verifyCheckout, validatePlan, readUnit, verifyRemoteSource, parseSemanticTag } from '../src/contract.mjs';
+import { resolveSource, verifyCheckout, validatePlan, readUnit, verifyRemoteSource, parseSemanticTag, digest } from '../src/contract.mjs';
 
 function fixture(t) {
   const cwd = mkdtempSync(resolve(tmpdir(), 'release-contract-'));
@@ -67,4 +67,38 @@ test('verifyRemoteSource accepts the recorded tag object and rejects a moved tag
   await assert.rejects(verifyRemoteSource(plan, { token: 't', apiUrl: 'https://api.example.test', fetchImpl: api({ ...remote, tag: { ...tagObject, object: { type: 'commit', sha: 'e'.repeat(40) } } }) }), /no longer identifies/);
   await assert.rejects(verifyRemoteSource(plan, { token: 't', apiUrl: 'https://api.example.test', fetchImpl: api({ ...remote, tag: { ...tagObject, object: { type: 'commit', sha }, message: JSON.stringify({ source_sha: sha, tag: plan.tag, version: '9.9.9', manifest_sha: plan.manifest_sha }) } }) }), /Remote release tag plan differs/);
   assert.equal(readFileSync(resolve(f.cwd, '.release/app.json'), 'utf8').includes('"app"'), true);
+});
+
+test('deliver publishes a draft for the resolved plan with runtime overrides', async t => {
+  const { deliver } = await import('../src/delivery/action.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const cwd = mkdtempSync(resolve(tmpdir(), 'release-deliver-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('init', '-b', 'main'); git('config', 'user.name', 'Release fixture'); git('config', 'user.email', 'fixture@example.invalid');
+  mkdirSync(resolve(cwd, '.release'));
+  writeFileSync(resolve(cwd, '.release/app.json'), JSON.stringify({ schema: 1, unit: 'app', type: 'assets', versioning: 'semantic-release', branch: 'main', tag_prefix: 'app-v', auto_on_main: false, delivery: { stable: {} } }) + '\n');
+  writeFileSync(resolve(cwd, 'asset.bin'), 'bytes');
+  git('add', '.'); git('commit', '-m', 'chore: initialize'); git('tag', 'app-v1.0.0'); git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const sha = git('rev-parse', 'HEAD'), manifestSha = digest(readFileSync(resolve(cwd, '.release/app.json')));
+  git('tag', '-a', 'app-v1.0.1', '-m', JSON.stringify({ schema: 1, kind: 'semantic-release', unit: 'app', type: 'assets', tag: 'app-v1.0.1', version: '1.0.1', channel: 'stable', source_sha: sha, manifest_path: '.release/app.json', manifest_sha: manifestSha, repository: 'fixture/app', notes: 'planned notes', status: 'verified', created: false }));
+  const calls = [];
+  const planTagObject = JSON.parse(git('for-each-ref', '--format=%(contents)', 'refs/tags/app-v1.0.1'));
+  const fetchImpl = async (url, options = {}) => { const path = new URL(url).pathname, method = options.method ?? "GET";
+    if (path.endsWith('/fixture/dist/releases') && (method ?? 'GET') === 'POST') return new Response(JSON.stringify({ id: 1, upload_url: 'https://uploads.github.com/assets{?name}', html_url: 'https://github.com/fixture/dist/releases/tag/app-v1.0.1', draft: true }), { status: 201 }); if (path.endsWith('/fixture/dist')) return new Response(JSON.stringify({ default_branch: 'main' }));
+    if (path.endsWith('/fixture/app/git/ref/tags/app-v1.0.1')) return new Response(JSON.stringify({ object: { type: 'tag', sha: git('rev-parse', 'refs/tags/app-v1.0.1') } }));
+    if (path.endsWith(`/fixture/app/git/tags/${git('rev-parse', 'refs/tags/app-v1.0.1')}`)) return new Response(JSON.stringify({ object: { type: 'commit', sha }, message: git('for-each-ref', '--format=%(contents)', 'refs/tags/app-v1.0.1') }));
+    throw new Error('unexpected ' + path); };
+  const result = await deliver({ type: 'assets', plan: { schema: 1, unit: 'app', type: 'assets', tag: 'app-v1.0.1', version: '1.0.1', channel: 'stable', source_sha: sha, manifest_path: '.release/app.json', manifest_sha: manifestSha, repository: 'fixture/app', notes: 'planned notes', status: 'verified' },
+    files: ['asset.bin'], repository: 'fixture/dist', notes: 'runtime notes', dryRun: false, draftOnly: true, cwd, token: 'fixture-token',
+    env: { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/app-v1.0.1', GITHUB_SHA: sha, GITHUB_API_URL: 'https://api.github.com', RUNNER_TEMP: '/tmp' }, fetchImpl,
+    publishers: { assets: async req => { calls.push({ repository: req.repository, notes: req.notes, draftOnly: req.draftOnly, files: req.files.map(f => f.name) }); return { draft: true, published: false }; } } });
+  assert.equal(result.status, 'partial'); assert.equal(calls.length, 1);
+  assert.equal(calls[0].repository, 'fixture/dist'); assert.equal(calls[0].notes, 'runtime notes'); assert.equal(calls[0].draftOnly, true); assert.deepEqual(calls[0].files, ['asset.bin']);
+  // check-existing inspects without publishing.
+  const inspect = await deliver({ type: 'assets', plan: { schema: 1, unit: 'app', type: 'assets', tag: 'app-v1.0.1', version: '1.0.1', channel: 'stable', source_sha: sha, manifest_path: '.release/app.json', manifest_sha: manifestSha, repository: 'fixture/app', notes: 'planned notes', status: 'verified' },
+    checkExisting: true, repository: 'fixture/dist', dryRun: false, token: 'fixture-token', cwd,
+    env: { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/app-v1.0.1', GITHUB_SHA: sha, GITHUB_API_URL: 'https://api.github.com', RUNNER_TEMP: '/tmp' },
+    fetchImpl: async (url) => { const path = new URL(url).pathname; if (path.endsWith('/releases/tags/app-v1.0.1')) return new Response('{}', { status: 404 }); if (path.endsWith('/fixture/dist/releases')) return new Response(JSON.stringify([])); throw new Error('unexpected ' + path); }, publishers: {} });
+  assert.equal(inspect.exists, false); assert.equal(inspect.complete, false);
 });

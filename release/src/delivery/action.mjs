@@ -29,6 +29,7 @@ function writeReceipt(receipt, file, env) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(receipt, null, 2) + '\n');
   if (env.GITHUB_OUTPUT) for (const [key, value] of Object.entries({ status: receipt.status, receipt: file, tag: receipt.tag, version: receipt.version, 'source-sha': receipt.source_sha, 'image-ref': receipt.target?.image_ref ?? '' })) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
+  return file;
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `Release ${receipt.unit}: ${receipt.status}; source \`${receipt.source_sha}\`; channel ${receipt.channel}.\n`);
   console.log(JSON.stringify({ unit: receipt.unit, status: receipt.status, receipt: file }));
 }
@@ -55,8 +56,8 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   const plan = validatePlan(planFile ? JSON.parse(readFileSync(planFile, 'utf8')) : inputPlan);
   if (plan.type && plan.type !== type) throw new Error('Adapter type differs from the release plan');
   verifyCheckout(plan, cwd, env);
-  const { unit } = readUnit(cwd, plan.source_sha, plan.manifest_path);
-  if (unit.unit !== plan.unit || unit.type !== type || unit.manifest_sha !== plan.manifest_sha) throw new Error('Release plan differs from its source unit');
+  const { unit, manifestSha } = readUnit(cwd, plan.source_sha, plan.manifest_path);
+  if (unit.unit !== plan.unit || unit.type !== type || manifestSha !== plan.manifest_sha) throw new Error('Release plan differs from its source unit');
   const policy = deliveryPolicy(unit, plan);
   if (checkExisting) {
     if (type !== 'assets' || dryRun) throw new Error('check-existing is an assets publication check');
@@ -153,4 +154,4 @@ export async function main(env = process.env) {
     files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, repository: env.RELEASE_REPOSITORY || undefined, draftOnly: env.RELEASE_DRAFT_ONLY === 'true', notes: env.RELEASE_NOTES_FILE ? readFileSync(env.RELEASE_NOTES_FILE, 'utf8') : undefined, checkExisting: env.RELEASE_CHECK_EXISTING === 'true', dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
     sourceToken: env.RELEASE_SOURCE_TOKEN || env.RELEASE_TOKEN, gitopsToken: env.RELEASE_GITOPS_TOKEN, receiptFile: env.RELEASE_RECEIPT_FILE, env });
 }
-if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main().then(() => { if (!process.env.GITHUB_STEP_SUMMARY) console.log('delivery complete'); }).catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -70,7 +70,7 @@ export function resolveSource({ manifest, manifestPath, tag, sha, event, refType
   const saved = JSON.parse(git(cwd, 'for-each-ref', '--format=%(contents)', `refs/tags/${tag}`));
   if (saved.kind !== 'semantic-release' || saved.unit !== manifest.unit || saved.tag !== tag || saved.version !== identity.version
       || saved.channel !== identity.channel || saved.source_sha !== sourceSha || saved.manifest_sha !== manifest.manifestSha
-      || saved.manifest_path !== manifestPath || saved.type !== manifest.type) throw new Error('Semantic release tag differs from its source policy');
+      || saved.manifest_path !== manifestPath || (saved.type !== undefined && saved.type !== manifest.type)) throw new Error('Semantic release tag differs from its source policy');
   return { schema: 1, ...identity, unit: manifest.unit, type: manifest.type, source_sha: sourceSha, repository: saved.repository,
     tag_object_sha: fullSha(git(cwd, 'rev-parse', `refs/tags/${tag}`)), manifest_path: manifestPath, manifest_sha: manifest.manifestSha,
     versioning: 'semantic-release', notes: typeof saved.notes === 'string' ? saved.notes : '' };
