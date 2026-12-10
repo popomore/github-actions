@@ -9,6 +9,8 @@ inputs:
   check-existing:
     description: Only inspect whether the distribution already has a complete release for this plan; emits exists and complete.
     default: 'false'
+  notes-file:
+    description: Optional runtime release notes file; overrides the source delivery policy's notes_file and the planned notes.
   dry-run:
     description: Validate without remote writes or resource hooks. Build tools must be installed by the product.
     default: 'true'
@@ -48,6 +50,7 @@ runs:
         RELEASE_PLAN: ${{ inputs.plan }}
         RELEASE_FILES: ${{ inputs.files }}
         RELEASE_CHECK_EXISTING: ${{ inputs.check-existing }}
+        RELEASE_NOTES_FILE: ${{ inputs.notes-file }}
         RELEASE_DRY_RUN: ${{ inputs.dry-run }}
         RELEASE_TOKEN: ${{ inputs.token }}
         RELEASE_SOURCE_TOKEN: ${{ inputs.source-token }}
