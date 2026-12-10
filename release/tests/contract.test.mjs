@@ -95,6 +95,14 @@ test('deliver publishes a draft for the resolved plan with runtime overrides', a
     publishers: { assets: async req => { calls.push({ repository: req.repository, notes: req.notes, draftOnly: req.draftOnly, files: req.files.map(f => f.name) }); return { draft: true, published: false }; } } });
   assert.equal(result.status, 'partial'); assert.equal(calls.length, 1);
   assert.equal(calls[0].repository, 'fixture/dist'); assert.equal(calls[0].notes, 'runtime notes'); assert.equal(calls[0].draftOnly, true); assert.deepEqual(calls[0].files, ['asset.bin']);
+  const manual = {
+    type: 'assets', plan: { ...planTagObject, status: 'verified' }, files: ['asset.bin'], cwd, dryRun: true,
+    env: { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_SHA: 'e'.repeat(40), RUNNER_TEMP: cwd },
+    fetchImpl: async () => assert.fail('A manual dry-run must not access the remote release'),
+  };
+  assert.equal((await deliver(manual)).status, 'verified');
+  await assert.rejects(deliver({ ...manual, dryRun: false }), /GITHUB_SHA differs/);
+  await assert.rejects(deliver({ ...manual, repository: 'fixture/dist' }), /requires explicit public notes/);
   // check-existing inspects without publishing.
   const inspect = await deliver({ type: 'assets', plan: { schema: 1, unit: 'app', type: 'assets', tag: 'app-v1.0.1', version: '1.0.1', channel: 'stable', source_sha: sha, manifest_path: '.release/app.json', manifest_sha: manifestSha, repository: 'fixture/app', notes: 'planned notes', status: 'verified' },
     checkExisting: true, repository: 'fixture/dist', dryRun: false, token: 'fixture-token', cwd,

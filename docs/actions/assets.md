@@ -6,9 +6,14 @@ and package validation. [Common inputs](README.md#inputs) provide the resolved `
 
 Additional `files` is an optional JSON list of exact built paths, overriding the
 resolved policy's file list. Globs, duplicate names and workspace escapes fail.
-The resolved operation policy supplies `repository` and optional `notes_file`;
-a public foreign repository requires explicit public notes. It does not receive
-automatically exposed private/source notes.
+The resolved operation policy supplies `repository` and optional `notes_file`.
+A workflow can supply a destination with `repository` and a generated notes file
+with `notes-file`. Publication to another repository requires an explicit notes
+file. The planned changelog is used only by default for the source repository.
+
+`check-existing: 'true'` with `dry-run: 'false'` reads the distribution state and
+returns `exists` and `complete` without modifying the release. `draft-only: 'true'`
+keeps a verified upload in draft for product-specific checks before publication.
 
 The operation verifies ownership, resumes only missing draft assets, compares
 all file sizes/digests and publishes a distribution manifest. Conflicting bytes,

@@ -75,11 +75,13 @@ export function resolveSource({ manifest, manifestPath, tag, sha, event, refType
     tag_object_sha: fullSha(git(cwd, 'rev-parse', `refs/tags/${tag}`)), manifest_path: manifestPath, manifest_sha: manifest.manifestSha,
     versioning: 'semantic-release', notes: typeof saved.notes === 'string' ? saved.notes : '' };
 }
-// The checkout is bound by the runner's event SHA and the manifest bytes; no
-// local HEAD ref is trusted, so shallow and sparse checkouts are accepted.
-export function verifyCheckout(plan, root = process.cwd(), env = process.env) {
+// Publication is bound to the event SHA. A manual verification can select a
+// historical tag, so its source SHA comes from that tag instead.
+export function verifyCheckout(plan, root = process.cwd(), env = process.env, { dryRun = false } = {}) {
   validatePlan(plan);
-  if ((env.GITHUB_SHA || '') !== plan.source_sha) throw new Error('GITHUB_SHA differs from release source SHA');
+  if (dryRun && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && plan.tag) {
+    if (git(root, 'rev-parse', `refs/tags/${plan.tag}^{commit}`) !== plan.source_sha) throw new Error('Selected tag differs from release source SHA');
+  } else if (env.GITHUB_SHA !== plan.source_sha) throw new Error('GITHUB_SHA differs from release source SHA');
   if (plan.manifest_path && digest(readFileSync(inside(root, plan.manifest_path))) !== plan.manifest_sha) throw new Error('Workspace manifest differs from release source');
   return plan;
 }

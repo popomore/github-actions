@@ -55,7 +55,7 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   // no checksum-bound transport is needed because the tag itself is the record.
   const plan = validatePlan(planFile ? JSON.parse(readFileSync(planFile, 'utf8')) : inputPlan);
   if (plan.type && plan.type !== type) throw new Error('Adapter type differs from the release plan');
-  verifyCheckout(plan, cwd, env);
+  verifyCheckout(plan, cwd, env, { dryRun });
   const { unit, manifestSha } = readUnit(cwd, plan.source_sha, plan.manifest_path);
   if (unit.unit !== plan.unit || unit.type !== type || manifestSha !== plan.manifest_sha) throw new Error('Release plan differs from its source unit');
   const policy = deliveryPolicy(unit, plan);
@@ -99,9 +99,9 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
     writeAttempted = !dryRun;
     if (type === 'assets') {
       const repository = repositoryOverride ?? policy.repository ?? plan.repository;
-      // Notes come from a runtime file built by the workflow, a source-owned file, or the planned changelog.
-      const notes = noteOverride ?? (policy.notes_file ? git(cwd, 'show', `${plan.source_sha}:${sourcePath(policy.notes_file)}`) : plan.notes);
-      if (repository !== plan.repository && !String(notes ?? '').trim()) throw new Error('Public distribution requires explicit public notes');
+      const explicitNotes = noteOverride ?? (policy.notes_file ? git(cwd, 'show', `${plan.source_sha}:${sourcePath(policy.notes_file)}`) : undefined);
+      if (repository !== plan.repository && !explicitNotes?.trim()) throw new Error('Public distribution requires explicit public notes');
+      const notes = explicitNotes ?? plan.notes;
       value.target = dryRun ? { repository, published: false } : await (publishers.assets ?? publishAssets)({ plan, files, token, repository, notes, draftOnly, apiUrl: env.GITHUB_API_URL, fetchImpl });
     } else if (type === 'npm') {
       if (files.length !== 1 || !files[0].name.endsWith('.tgz')) throw new Error('npm delivery requires one packed tarball');
