@@ -2,26 +2,27 @@
 // manifest. A branch dry-run reports the current identity without a tag.
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { readUnit, resolveSource, git, parseSemanticTag } from './contract.mjs';
+import { readUnit, resolveSource, git, parseSemanticTag, safeTag } from './contract.mjs';
 const input = (name, fallback = '') => process.env[`RELEASE_${name.toUpperCase().replaceAll('-', '_')}`] || fallback;
 try {
   const cwd = process.cwd(), dryRun = input('dry-run', 'true');
   if (!['true', 'false'].includes(dryRun)) throw new Error('dry-run must be boolean');
   const manifestPath = input('manifest'), event = process.env.GITHUB_EVENT_NAME, refType = process.env.GITHUB_REF_TYPE;
   if (!manifestPath) throw new Error('manifest is required');
-  const { unit, manifestSha } = readUnit(cwd, process.env.GITHUB_SHA, manifestPath);
-  const manifest = { ...unit, manifestSha };
-  let plan;
   const tag = input('tag') || (refType === 'tag' ? process.env.GITHUB_REF_NAME : '');
+  const tagPush = event === 'push' && refType === 'tag' && tag === process.env.GITHUB_REF_NAME;
+  if (!tagPush && dryRun !== 'true') throw new Error(tag
+    ? 'Publication requires the triggering tag push'
+    : 'A semantic release requires its planned tag');
+  const sourceSha = tag && !tagPush
+    ? git(cwd, 'rev-parse', `refs/tags/${safeTag(tag)}^{commit}`)
+    : process.env.GITHUB_SHA;
+  const { unit, manifestSha } = readUnit(cwd, sourceSha, manifestPath);
+  let plan;
   if (tag) {
-    if (event !== 'push' || refType !== 'tag' || tag !== process.env.GITHUB_REF_NAME) {
-      if (dryRun !== 'true') throw new Error('Publication requires the triggering tag push');
-      // Manual verification of an existing tag: resolve it from the checkout.
-      plan = resolveSource({ manifest, manifestPath, tag, event: 'push', refType: 'tag', refName: tag, sha: git(cwd, 'rev-parse', `refs/tags/${tag}^{commit}`), cwd });
-    } else plan = resolveSource({ manifest, manifestPath, tag, event, refType, refName: tag, sha: process.env.GITHUB_SHA, cwd });
+    plan = resolveSource({ manifest: { ...unit, manifestSha }, manifestPath, tag, event: 'push', refType: 'tag', refName: tag, sha: sourceSha, cwd });
     plan = { ...plan, status: 'verified', created: false };
   } else {
-    if (dryRun !== 'true') throw new Error('A semantic release requires its planned tag');
     const version = git(cwd, 'describe', '--tags', '--abbrev=0', '--match', `${unit.tag_prefix}[0-9]*`, process.env.GITHUB_SHA).trim().slice(unit.tag_prefix.length);
     plan = { schema: 1, ...parseSemanticTag(`${unit.tag_prefix}${version}`, unit.tag_prefix), unit: unit.unit, type: unit.type, tag: '', tag_version: '',
       version, channel: 'qa', automatic: false, source_sha: process.env.GITHUB_SHA, repository: process.env.GITHUB_REPOSITORY, manifest_path: manifestPath, manifest_sha: manifestSha, versioning: 'semantic-release' };

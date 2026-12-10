@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { planUnit } from '../src/planner.mjs';
 
 function fixture(t) {
@@ -15,7 +16,7 @@ function fixture(t) {
   writeFileSync(resolve(cwd, '.release/app.json'), JSON.stringify({ schema: 1, unit: 'app', type: 'assets', versioning: 'semantic-release', branch: 'main', tag_prefix: 'app-v', auto_on_main: false, paths: ['app/**'] }) + '\n');
   const commit = message => { writeFileSync(resolve(cwd, 'app/file'), message); git('add', '.'); git('commit', '-m', message); return git('rev-parse', 'HEAD'); };
   commit('chore: initialize'); git('tag', 'app-v1.0.0'); git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  const run = env => spawnSync(process.execPath, [new URL('../src/source.mjs', import.meta.url).pathname], { cwd, encoding: 'utf8',
+  const run = env => spawnSync(process.execPath, [fileURLToPath(new URL('../src/source.mjs', import.meta.url))], { cwd, encoding: 'utf8',
     env: { ...process.env, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'push', GITHUB_REF_TYPE: 'tag', GITHUB_OUTPUT: resolve(cwd, '.git/out'), ...env } });
   const output = () => Object.fromEntries(readFileSync(resolve(cwd, '.git/out'), 'utf8').trim().split('\n').map(l => { const i = l.indexOf('='); return [l.slice(0, i), l.slice(i + 1)]; }));
   return { cwd, git, commit, run, output };
@@ -46,4 +47,25 @@ test('a branch dry-run reports the current identity without creating a tag', t =
   const out = f.output(); assert.equal(out.tag, ''); assert.equal(out.version, '1.0.0'); assert.equal(out.channel, 'qa'); assert.equal(out['source-sha'], sha);
   const real = f.run({ GITHUB_SHA: sha, GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main', RELEASE_MANIFEST: '.release/app.json', RELEASE_DRY_RUN: 'false' });
   assert.notEqual(real.status, 0); assert.match(real.stderr, /requires its planned tag/);
+});
+
+test('a manual dry-run resolves the selected tag using its historical manifest', async t => {
+  const f = fixture(t);
+  const taggedSha = f.commit('fix(app): repair export');
+  const plan = await planUnit({ cwd: f.cwd, manifestPath: '.release/app.json', sourceSha: taggedSha, repository: 'fixture/app', preview: false });
+  f.git('tag', '-a', plan.tag, '-m', JSON.stringify({ ...plan, kind: 'semantic-release' }));
+  const path = resolve(f.cwd, '.release/app.json');
+  const currentUnit = JSON.parse(readFileSync(path, 'utf8'));
+  currentUnit.delivery = { stable: { files: ['app/file'] } };
+  writeFileSync(path, JSON.stringify(currentUnit));
+  const branchSha = f.commit('chore: update delivery policy');
+  f.git('update-ref', 'refs/remotes/origin/main', branchSha);
+  const result = f.run({
+    GITHUB_SHA: branchSha, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main',
+    RELEASE_MANIFEST: '.release/app.json', RELEASE_TAG: plan.tag, RELEASE_DRY_RUN: 'true',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const output = f.output();
+  assert.equal(output['source-sha'], taggedSha);
+  assert.equal(output['manifest-sha'], plan.manifest_sha);
 });
