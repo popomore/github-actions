@@ -30,7 +30,7 @@ try {
   const receipt = { ...plan, workflow_sha: process.env.GITHUB_WORKFLOW_SHA ?? '', run_id: process.env.GITHUB_RUN_ID ?? '', run_attempt: process.env.GITHUB_RUN_ATTEMPT ?? '' };
   writeFileSync(file, JSON.stringify(receipt, null, 2) + '\n');
   if (process.env.GITHUB_OUTPUT) {
-    const out = { unit: plan.unit, type: plan.type, tag: plan.tag, version: plan.version, channel: plan.channel, 'source-sha': plan.source_sha,
+    const out = { unit: plan.unit, type: plan.type, tag: plan.tag, version: plan.version, versioning: plan.versioning, channel: plan.channel, 'source-sha': plan.source_sha,
       'tag-object-sha': plan.tag_object_sha ?? '', 'manifest-sha': plan.manifest_sha, status: plan.status ?? 'prepared', receipt: file };
     for (const [key, value] of Object.entries(out)) appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value ?? ''}\n`);
     appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(plan)}\n`);

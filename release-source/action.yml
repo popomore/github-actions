@@ -28,6 +28,9 @@ outputs:
   channel:
     description: stable or prerelease.
     value: ${{ steps.source.outputs.channel }}
+  versioning:
+    description: Always semantic-release for resolved plans.
+    value: ${{ steps.source.outputs.versioning }}
   source-sha:
     description: Release source SHA.
     value: ${{ steps.source.outputs.source-sha }}
