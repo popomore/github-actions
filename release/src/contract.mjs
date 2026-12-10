@@ -9,9 +9,13 @@ import { GitHub } from './delivery/github.mjs';
 
 export const TYPES = ['assets', 'npm', 'python', 'image', 'cloudflare-worker'];
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+function gitRaw(cwd, ...args) {
+  try { return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }); }
+  catch (error) { throw new Error(`Git operation failed: ${args[0]}${error.stderr ? `\n${String(error.stderr).trim().slice(-2048)}` : ''}`); }
+}
 export function git(cwd, ...args) {
   try { return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd(); }
-  catch (error) { throw new Error(`Git operation failed: ${args[0]}\n${String(error.stderr || '').trim().slice(-2048)}`); }
+  catch (error) { const detail = String(error.stderr || '').trim().slice(-2048); throw new Error(`Git operation failed: ${args[0]}${detail ? `\n${detail}` : ''}`); }
 }
 export function sourcePath(value) {
   if (typeof value !== 'string' || !value || value.startsWith('/') || value.split('/').some(p => !p || p === '.' || p === '..') || /[\r\n:\\]/.test(value)) throw new Error('Invalid source path');
@@ -35,8 +39,9 @@ export function parseSemanticTag(tag, prefix = 'v') {
 }
 export function readUnit(cwd, sourceSha, manifestPath) {
   fullSha(sourceSha);
-  const bytes = execFileSync('git', ['show', `${sourceSha}:${sourcePath(manifestPath)}`], { cwd });
-  const unit = JSON.parse(bytes);
+  const bytes = gitRaw(cwd, 'show', `${sourceSha}:${sourcePath(manifestPath)}`);
+  let unit;
+  try { unit = JSON.parse(bytes); } catch { throw new Error(`Invalid JSON in ${manifestPath} at ${sourceSha}`); }
   if (unit.schema !== 1 || unit.versioning !== 'semantic-release' || !TYPES.includes(unit.type)
       || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(unit.unit ?? '') || typeof unit.branch !== 'string' || !/^[\w./-]+$/.test(unit.branch) || unit.branch.startsWith('-') || unit.branch.includes('..')
       || typeof unit.tag_prefix !== 'string' || !/^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?v$/.test(unit.tag_prefix)

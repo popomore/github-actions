@@ -8,9 +8,8 @@ popomore projects.
 1. **Plan and tag** — [`release`](release/action.yml) analyzes scoped
    Conventional Commits with semantic-release and records the version and notes
    in an immutable annotated tag.
-2. **Resolve** — the tag-push workflow resolves the plan from the annotated tag
-   and the source manifest (`popomore-org/meta` `release-source`, implemented by
-   [`release/src/contract.mjs`](release/src/contract.mjs) `resolveSource`).
+2. **Resolve** — [`release-source`](release-source/action.yml) re-derives the
+   plan from the annotated tag and the source manifest on the tag push.
 3. **Deliver** — one concrete Action publishes the built artifacts for that plan.
 
 ## Actions
@@ -18,6 +17,7 @@ popomore projects.
 | Action | Operation |
 | --- | --- |
 | [`release`](release/action.yml) | Plan scoped releases and create immutable annotated tags. |
+| [`release-source`](release-source/action.yml) | Resolve the plan recorded in an annotated tag. |
 | [`release-assets`](release-assets/action.yml) | Publish an exact GitHub Release asset set. |
 | [`release-npm`](release-npm/action.yml) | Verify and publish a packed npm package. |
 | [`release-python`](release-python/action.yml) | Verify and upload wheel/sdist distributions. |

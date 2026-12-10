@@ -15,6 +15,7 @@ The layout separates entry points from implementation:
 release/action.yml                  # Planner / tag-writer entry point
 release-*/action.yml                # Explicit delivery entry points
 release/src/action.mjs              # Planner CLI
+release/src/source.mjs              # Tag-push resolver CLI
 release/src/planner.mjs             # Scoped semantic-release planning
 release/src/tags.mjs                # Annotated tag creation and branch-tip checks
 release/src/contract.mjs            # Plan, source and tag contract shared by every consumer

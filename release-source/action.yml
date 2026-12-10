@@ -1,0 +1,64 @@
+name: Release source
+description: Resolve the release plan recorded in an annotated semantic tag against the source manifest.
+inputs:
+  manifest:
+    description: Versioned unit manifest path.
+    required: true
+  tag:
+    description: Annotated release tag; defaults to the pushing tag.
+    default: ${{ github.ref_name }}
+  dry-run:
+    description: Verify without publishing; a dry run may resolve a tag that is not yet annotated.
+    default: 'true'
+  receipt-file:
+    description: Output receipt path.
+outputs:
+  unit:
+    description: Validated release unit.
+    value: ${{ steps.source.outputs.unit }}
+  type:
+    description: Release unit type.
+    value: ${{ steps.source.outputs.type }}
+  tag:
+    description: Release tag; empty when nothing is released.
+    value: ${{ steps.source.outputs.tag }}
+  version:
+    description: Artifact version.
+    value: ${{ steps.source.outputs.version }}
+  channel:
+    description: stable or prerelease.
+    value: ${{ steps.source.outputs.channel }}
+  source-sha:
+    description: Release source SHA.
+    value: ${{ steps.source.outputs.source-sha }}
+  tag-object-sha:
+    description: Annotated tag object SHA.
+    value: ${{ steps.source.outputs.tag-object-sha }}
+  manifest-sha:
+    description: Manifest SHA-256 bound to the plan.
+    value: ${{ steps.source.outputs.manifest-sha }}
+  plan:
+    description: JSON release plan for the delivery Action.
+    value: ${{ steps.source.outputs.plan }}
+  status:
+    description: Release status.
+    value: ${{ steps.source.outputs.status }}
+  receipt:
+    description: Release receipt path.
+    value: ${{ steps.source.outputs.receipt }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '26.13.0'
+        package-manager-cache: false
+    - id: source
+      shell: bash
+      env:
+        RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
+        RELEASE_MANIFEST: ${{ inputs.manifest }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_DRY_RUN: ${{ inputs.dry-run }}
+        RELEASE_RECEIPT_FILE: ${{ inputs.receipt-file }}
+      run: node "$RELEASE_ACTION_ROOT/release/src/source.mjs"
