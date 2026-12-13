@@ -1,0 +1,33 @@
+name: Inspect or squash a pull request
+description: Verify a trusted merge policy against a PR and optionally squash a reviewed revision
+inputs:
+  policy:
+    description: Trusted version 1 merge policy JSON
+    required: true
+  pull-request:
+    description: Pull request number
+    required: true
+  merge:
+    description: Explicitly authorize a squash from a manual default branch workflow
+    default: 'false'
+  expected-head:
+    description: Reviewed PR head SHA, required for merge
+  expected-base:
+    description: Reviewed target branch SHA, required for merge
+  token:
+    description: GitHub token for gh
+    default: ${{ github.token }}
+outputs:
+  ready:
+    description: Whether all checks passed
+  head:
+    description: Inspected PR head
+  base:
+    description: Inspected target branch tip
+  merged:
+    description: Whether squash was verified
+  merge-commit:
+    description: Verified squash commit SHA
+runs:
+  using: node24
+  main: action.mjs
