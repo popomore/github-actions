@@ -19,11 +19,19 @@ export function validateUnit(unit) {
       || !/^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?v$/.test(unit.tag_prefix ?? '')
       || !/^[\w./-]+$/.test(unit.branch ?? '') || unit.branch.startsWith('-') || unit.branch.includes('..')
       || typeof unit.auto_on_main !== 'boolean') throw new Error('Invalid semantic-release unit');
+  if (unit.flow !== undefined && unit.flow !== 'channels') throw new Error('Unsupported release flow');
+  if (unit.flow === 'channels' && (unit.branch !== 'main' || unit.prerelease !== 'preview'
+      || (unit.auto_on_release !== undefined && typeof unit.auto_on_release !== 'boolean'))) throw new Error('Invalid channel policy');
   if (unit.prerelease !== undefined && unit.prerelease !== 'preview') throw new Error('Only the preview prerelease channel is supported');
   if (unit.paths !== undefined && (!Array.isArray(unit.paths) || !unit.paths.length)) throw new Error('Release paths must be a nonempty list');
   if (unit.ignore !== undefined && !Array.isArray(unit.ignore)) throw new Error('Release ignore must be a list');
   (unit.paths ?? ['**']).forEach(pathPattern); (unit.ignore ?? []).forEach(pathPattern);
   return unit;
+}
+export function releaseRoute(unit, branch) {
+  if (unit.flow !== 'channels') return { branch: unit.branch, enabled: unit.auto_on_main, preview: unit.prerelease === 'preview' };
+  if (branch === 'release') return { branch, enabled: unit.auto_on_release === true, preview: false };
+  return { branch: 'main', enabled: branch === 'main' && unit.auto_on_main, preview: true };
 }
 export function gitPaths(cwd, ...args) {
   return git(cwd, ...args).split('\0').filter(Boolean);

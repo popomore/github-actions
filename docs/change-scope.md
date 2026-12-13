@@ -93,5 +93,5 @@ still decides whether the selected unit needs a version or tag.
 
 Keep tag-triggered publishers on their specific tag triggers. Continue to use
 your existing branch, approval, signing and credential policies for writes.
-The [Release tags workflow](../.github/workflows/release.yml) applies the
+The [Release tags workflow](../.github/workflows/release-tags.yml) applies the
 selector and defaults manual dispatches to a dry run.

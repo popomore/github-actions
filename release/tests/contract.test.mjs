@@ -110,3 +110,63 @@ test('deliver publishes a draft for the resolved plan with runtime overrides', a
     fetchImpl: async (url) => { const path = new URL(url).pathname; if (path.endsWith('/releases/tags/app-v1.0.1')) return new Response('{}', { status: 404 }); if (path.endsWith('/fixture/dist/releases')) return new Response(JSON.stringify([])); throw new Error('unexpected ' + path); }, publishers: {} });
   assert.equal(inspect.exists, false); assert.equal(inspect.complete, false);
 });
+
+test('channel preview delivers its recorded plan only from main, never a preview tag push', async t => {
+  const { deliver } = await import('../src/delivery/action.mjs');
+  const { cwd, commit, git, tag } = fixture(t);
+  const manifestPath = '.release/app.json';
+  const unit = JSON.parse(readFileSync(resolve(cwd, manifestPath)));
+  Object.assign(unit, { flow: 'channels', auto_on_main: true, prerelease: 'preview', delivery: { preview: { files: ['app/file'] } } });
+  writeFileSync(resolve(cwd, manifestPath), JSON.stringify(unit));
+  const sourceSha = commit('fix(app): verify preview');
+  const plan = await planUnit({ cwd, manifestPath, sourceSha, repository: 'fixture/app', preview: true });
+  await tag(plan);
+  const message = git('for-each-ref', '--format=%(contents)', 'refs/tags/' + plan.tag);
+  plan.tag_object_sha = git('rev-parse', 'refs/tags/' + plan.tag);
+  const env = { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sourceSha, GITHUB_REPOSITORY: 'fixture/app' };
+  let writes = 0;
+  const args = { type: 'assets', plan, cwd, env, dryRun: false, token: 'fixture',
+    fetchImpl: async url => new Response(JSON.stringify(url.includes('/git/ref/tags/') ?
+      { object: { type: 'tag', sha: plan.tag_object_sha } } : { object: { type: 'commit', sha: sourceSha }, message })),
+    publishers: { assets: async () => { writes++; return { published: true }; } } };
+  assert.equal((await deliver(args)).status, 'published');
+  await assert.rejects(deliver({ ...args, type: 'image' }), /Adapter type/);
+  await assert.rejects(deliver({ ...args, plan: { ...plan, notes: 'changed' } }), /Remote channel plan/);
+  env.GITHUB_REF = 'refs/tags/' + plan.tag;
+  await assert.rejects(deliver(args), /original tag push/);
+  assert.equal(writes, 1);
+  assert.throws(() => resolveSource({ manifest: unit, manifestPath, tag: plan.tag, sha: sourceSha, refType: 'tag', event: 'push', refName: plan.tag, cwd }), /identity tags/);
+});
+
+test('stable channel source must be reachable from release, not just main', async t => {
+  const { cwd, git, commit, plan, tag } = fixture(t);
+  const manifestPath = '.release/app.json';
+  const unit = JSON.parse(readFileSync(resolve(cwd, manifestPath)));
+  Object.assign(unit, { flow: 'channels', prerelease: 'preview', auto_on_release: true });
+  writeFileSync(resolve(cwd, manifestPath), JSON.stringify(unit));
+  const sha = commit('feat(app): stable delivery');
+  const stable = await plan();
+  await tag(stable);
+  const resolveStable = () => resolveSource({ manifest: { ...unit, manifestSha: stable.manifest_sha }, manifestPath,
+    tag: stable.tag, sha, event: 'push', refType: 'tag', refName: stable.tag, cwd });
+  assert.throws(resolveStable, /merge-base/);
+  git('update-ref', 'refs/remotes/origin/release', sha);
+  assert.equal(resolveStable().channel, 'stable');
+});
+
+test('a declared companion image shares the assets plan and cannot change its identity', async t => {
+  const { deliver } = await import('../src/delivery/action.mjs');
+  const { cwd, commit, plan } = fixture(t);
+  const path = resolve(cwd, '.release/app.json');
+  const unit = JSON.parse(readFileSync(path));
+  Object.assign(unit, { flow: 'channels', prerelease: 'preview', image_delivery: {
+    stable: { image: 'registry.example/app', context: 'app', platforms: 'linux/arm64' }
+  } });
+  writeFileSync(path, JSON.stringify(unit));
+  const sha = commit('feat(app): add an image');
+  const original = await plan();
+  const result = await deliver({ cwd, plan: original, type: 'image', env: { GITHUB_SHA: sha },
+    publishers: { image: async ({ version, sourceSha, push }) => ({ version, sourceSha, push }) } });
+  assert.deepEqual(result.target, { version: original.version, sourceSha: sha, push: false });
+  await assert.rejects(deliver({ cwd, plan: { ...original, type: 'image' }, type: 'image', env: { GITHUB_SHA: sha } }), /Adapter type/);
+});

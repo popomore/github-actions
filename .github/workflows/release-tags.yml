@@ -1,13 +1,8 @@
-name: Release tags
+name: "Release: tags"
 on:
   push:
-    branches: [main]
+    branches: [main, release]
   workflow_dispatch:
-    inputs:
-      dry-run:
-        description: Plan without creating a release tag.
-        type: boolean
-        default: true
 permissions:
   contents: read
 concurrency:
@@ -15,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   changes:
-    uses: ./.github/workflows/change-scope.yml
+    uses: ./.github/workflows/ci-scope.yml
     with:
       manifest-directory: .release/units
   tags:
@@ -32,5 +27,5 @@ jobs:
         with:
           manifest-directory: .release/units
           exclude-units: ${{ needs.changes.outputs.exclude-units }}
-          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
-          tag-token: ${{ secrets.RELEASE_TAG_TOKEN }}
+          dry-run: ${{ github.event_name != 'push' }}
+          tag-token: ${{ github.event_name == 'push' && github.ref_name == 'release' && secrets.RELEASE_TAG_TOKEN || '' }}

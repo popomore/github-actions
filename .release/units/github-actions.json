@@ -5,6 +5,9 @@
   "versioning": "semantic-release",
   "branch": "main",
   "tag_prefix": "v",
+  "flow": "channels",
+  "prerelease": "preview",
+  "auto_on_release": false,
   "auto_on_main": false,
   "paths": [
     "**"

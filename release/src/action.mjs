@@ -1,7 +1,7 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { planUnit } from './planner.mjs';
-import { readReleaseUnits, git } from './unit.mjs';
+import { readReleaseUnits, releaseRoute, git } from './unit.mjs';
 import { createTag, verifyBranchTip } from './tags.mjs';
 const input = (name, fallback = '') => process.env[`RELEASE_${name.toUpperCase().replaceAll('-', '_')}`] || fallback;
 try {
@@ -18,20 +18,25 @@ try {
   const automatic = process.env.GITHUB_EVENT_NAME === 'push';
   if (dryRun === 'false' && (!['push', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME) || process.env.GITHUB_REF_TYPE !== 'branch')) throw new Error('Tag writes require an approved branch workflow');
   // Plan every selected unit before the first remote write.
+  const routes = selected.map(({ unit }) => releaseRoute(unit, process.env.GITHUB_REF_NAME));
+  if (dryRun === 'false' && !automatic && selected.some(({unit}) => unit.flow === 'channels')) throw new Error('Channel dispatch is read-only');
   const results = [];
   for (const { path, unit } of selected) {
-    if (automatic && !unit.auto_on_main) { results.push({ unit: unit.unit, status: 'disabled', tag: '', created: false }); continue; }
-    if (dryRun === 'false' && process.env.GITHUB_REF_NAME !== unit.branch) throw new Error('Tag writes require the declared release branch');
-    if (dryRun === 'false') git(cwd, 'merge-base', '--is-ancestor', sourceSha, `refs/remotes/origin/${unit.branch}`);
-    else if (process.env.GITHUB_EVENT_NAME === 'pull_request') git(cwd, 'merge-base', '--is-ancestor', `refs/remotes/origin/${unit.branch}`, sourceSha);
-    results.push(await planUnit({ cwd, manifestPath: path, sourceSha, repository: process.env.GITHUB_REPOSITORY, preview: automatic && unit.prerelease === 'preview' }));
+    const route = routes[results.length];
+    if (automatic && !route.enabled) { results.push({ unit: unit.unit, status: 'disabled', tag: '', created: false }); continue; }
+    if (dryRun === 'false' && process.env.GITHUB_REF_NAME !== route.branch) throw new Error('Tag writes require the declared release branch');
+    if (dryRun === 'false') git(cwd, 'merge-base', '--is-ancestor', sourceSha, `refs/remotes/origin/${route.branch}`);
+    else if (process.env.GITHUB_EVENT_NAME === 'pull_request') git(cwd, 'merge-base', '--is-ancestor', `refs/remotes/origin/${route.branch}`, sourceSha);
+    results.push(await planUnit({ cwd, manifestPath: path, sourceSha, repository: process.env.GITHUB_REPOSITORY, preview: route.preview && (automatic || unit.flow === 'channels') }));
   }
   if (dryRun === 'false' && results.some(plan => plan.tag)) {
-    const token = input('tag-token');
-    if (!token) throw new Error('A dedicated RELEASE_TAG_TOKEN is required');
-    for (const branch of new Set(selected.filter(item => !automatic || item.unit.auto_on_main).map(item => item.unit.branch)))
-      await verifyBranchTip({ repository: process.env.GITHUB_REPOSITORY, branch, sourceSha }, { token, apiUrl: process.env.GITHUB_API_URL });
-    for (let i = 0; i < results.length; i++) if (results[i].tag) results[i] = await createTag(results[i], { token, apiUrl: process.env.GITHUB_API_URL });
+    const tokens = results.map((plan, i) => selected[i].unit.flow === 'channels' && routes[i].preview ? input('token') : input('tag-token'));
+    for (const [i, plan] of results.entries()) {
+      if (!plan.tag) continue;
+      if (!tokens[i]) throw new Error('A dedicated RELEASE_TAG_TOKEN is required for stable or legacy tags; preview requires the workflow token');
+      await verifyBranchTip({ repository: plan.repository, branch: routes[i].branch, sourceSha }, { token: tokens[i], apiUrl: process.env.GITHUB_API_URL });
+    }
+    for (const [i, plan] of results.entries()) if (plan.tag) results[i] = await createTag(plan, { token: tokens[i], apiUrl: process.env.GITHUB_API_URL });
   }
   const active = results.filter(plan => plan.tag), file = resolve(input('receipt-file', resolve(process.env.RUNNER_TEMP || cwd, 'release-semantic.json')));
   const status = active.length ? dryRun === 'true' ? 'verified' : active.some(plan => plan.created) ? 'created' : 'exists'
@@ -39,6 +44,12 @@ try {
   const receipt = { schema: 1, kind: 'semantic-release-batch', repository: process.env.GITHUB_REPOSITORY, source_sha: sourceSha,
     implementation_ref: input('implementation-ref'), run_id: process.env.GITHUB_RUN_ID, run_attempt: process.env.GITHUB_RUN_ATTEMPT, status, results };
   writeFileSync(file, JSON.stringify(receipt, null, 2) + '\n');
-  if (process.env.GITHUB_OUTPUT) for (const [name, value] of Object.entries({ tag: active.length === 1 ? active[0].tag : '', version: active.length === 1 ? active[0].version : '', tags: JSON.stringify(active.map(plan => plan.tag)), status, created: String(active.some(plan => plan.created)), 'source-sha': sourceSha, receipt: file })) appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
+  const singlePlan = active.length === 1 ? active[0] : null;
+  // Keep untrusted commit text on one output line, even for raw CR/LF.
+  const outputJSON = value => JSON.stringify(value).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
+  if (process.env.GITHUB_OUTPUT) for (const [name, value] of Object.entries({
+    release: String(Boolean(active.length)), channel: singlePlan?.channel === 'prerelease' ? 'preview' : singlePlan?.channel ?? '',
+    'unit-type': singlePlan?.type ?? '', plan: singlePlan ? outputJSON(singlePlan) : '', plans: outputJSON(active),
+    tag: active.length === 1 ? active[0].tag : '', version: active.length === 1 ? active[0].version : '', tags: JSON.stringify(active.map(plan => plan.tag)), status, created: String(active.some(plan => plan.created)), 'source-sha': sourceSha, receipt: file })) appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
   console.log(JSON.stringify({ status, tags: active.map(plan => plan.tag), receipt: file }));
 } catch (error) { console.error(error.message); process.exitCode = 1; }
