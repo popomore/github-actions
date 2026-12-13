@@ -16,6 +16,7 @@ popomore projects.
 
 | Action | Operation |
 | --- | --- |
+| [`pr-title`](pr-title/README.md) | Check the Conventional Commit subject used for a squash merge. |
 | [`release`](release/action.yml) | Plan scoped releases and create immutable annotated tags. |
 | [`release-source`](release-source/action.yml) | Resolve the plan recorded in an annotated tag. |
 | [`release-assets`](release-assets/action.yml) | Publish an exact GitHub Release asset set. |

@@ -1,0 +1,5 @@
+name: Check PR title
+description: Require a Conventional Commit title for a squash merge
+runs:
+  using: node24
+  main: index.mjs
