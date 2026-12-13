@@ -9,12 +9,14 @@
   },
   "packageManager": "pnpm@10.34.9",
   "exports": {
+    "./merge-pr": "./merge-pr/index.mjs",
+    "./pr-title": "./pr-title/policy.mjs",
     "./release/planner": "./release/src/planner.mjs",
     "./release/tags": "./release/src/tags.mjs",
     "./release/contract": "./release/src/contract.mjs"
   },
   "scripts": {
-    "test": "node --test pr-title/*.test.mjs change-scope/*.test.mjs release/tests/*.test.mjs",
+    "test": "node --test merge-pr/*.test.mjs pr-title/*.test.mjs change-scope/*.test.mjs release/tests/*.test.mjs",
     "check": "node release/check.mjs"
   },
   "dependencies": {

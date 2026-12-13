@@ -35,3 +35,43 @@ Pin external Action references to reviewed full commit SHAs. Automatic release
 switches in this repository remain false. See [development](docs/development.md).
 
 [MIT license](LICENSE).
+
+## Check and squash a pull request
+
+Use the [merge Action](merge-pr/action.yml), CLI or package export
+`@popomore/github-actions/merge-pr` from a trusted revision. All three call
+`run(policy, ['33', '--json'])` and use the public PR title rules. The CLI
+requires authenticated `gh`. Save a trusted [v1 policy](merge-pr/schema-v1.json)
+as `policy.json`. Required check names must be unique.
+
+```json
+{"version":1,"repository":"example/app","approvals":1,"checks":[{"context":"test","integration_id":15368}]}
+```
+
+```sh
+node merge-pr/cli.mjs policy.json 33 --json
+# Only after explicit approval of the reviewed candidate
+node merge-pr/cli.mjs policy.json 33 --merge --expected-head "$HEAD_SHA" --expected-base "$BASE_SHA"
+```
+
+For a read-only manual workflow, install gh on the runner, pin the Action
+to a reviewed commit and grant read access to actions, checks, contents,
+pull requests and statuses. Keep this separate from required PR checks.
+Never check out the PR head or accept a policy from the PR.
+
+```yaml
+- uses: popomore/github-actions/merge-pr@<full-commit-sha>
+  with:
+    pull-request: ${{ inputs.number }}
+    policy: |
+      {"version":1,"repository":"example/app","approvals":1,"checks":[{"context":"test","integration_id":15368}]}
+```
+
+A blocked check exits nonzero. For writes, use a protected job with manual
+approval, contents write access, a default-branch workflow_dispatch event,
+`merge: 'true'`, and both reviewed SHAs as `expected-head` and `expected-base`.
+The client repeats inspection, submits one squash with a pinned head and
+verified title, and checks the resulting commit. Inspect ambiguous failures
+manually before any retry. Local locking cannot serialize different runners.
+The API cannot atomically pin the base or review state. This client does not
+enforce server-side branch protection or verify CODEOWNERS.
