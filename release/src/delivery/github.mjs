@@ -1,3 +1,19 @@
+export function formatError(error, depth = 0) {
+  if (!(error instanceof Error)) return String(error);
+  const message = error.message || error.name || 'Error';
+  const code = typeof error.code === 'string' && error.code && !message.includes(error.code) ? ` [${error.code}]` : '';
+  const head = `${message}${code}`;
+  if (depth >= 4) return head;
+  if (Array.isArray(error.errors) && error.errors.length) {
+    const parts = [...new Set(error.errors.map(item => formatError(item, depth + 1)).filter(Boolean))];
+    if (parts.length) return `${head} (${parts.join('; ')})`;
+  }
+  if (error.cause) {
+    const cause = formatError(error.cause, depth + 1);
+    if (cause && !head.includes(cause)) return `${head}: ${cause}`;
+  }
+  return head;
+}
 export class GitHubError extends Error {
   constructor(status, method, path) { super(`GitHub ${method} ${path.split('?')[0]} returned ${status}`); this.status = status; }
 }
@@ -12,11 +28,21 @@ export class GitHub {
   async request(method, path, body) {
     if (!path.startsWith('/') || path.startsWith('//')) throw new Error('API path must be relative');
     for (let attempt = 0; ; attempt++) {
-      const response = await this.fetch(`${this.apiUrl}${path}`, {
-        method, signal: AbortSignal.timeout(30_000),
-        headers: { Authorization: `Bearer ${this.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
+      let response;
+      try {
+        response = await this.fetch(`${this.apiUrl}${path}`, {
+          method, signal: AbortSignal.timeout(30_000),
+          headers: { Authorization: `Bearer ${this.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+      } catch (error) {
+        // Retry only reads and idempotent updates. An ambiguous POST must not create duplicates.
+        if (['GET', 'PATCH'].includes(method) && attempt < 2) {
+          await this.sleep(1000 * 2 ** attempt);
+          continue;
+        }
+        throw new Error(`GitHub ${method} ${path.split('?')[0]} failed: ${formatError(error)}`, { cause: error });
+      }
       // Retry only reads and idempotent updates. An ambiguous POST must not create duplicates.
       const rateLimited = response.status === 429 || (response.status === 403 && (response.headers.has('retry-after') || response.headers.get('x-ratelimit-remaining') === '0'));
       if (['GET', 'PATCH'].includes(method) && attempt < 2 && (rateLimited || response.status >= 500)) {
