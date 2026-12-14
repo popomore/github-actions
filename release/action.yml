@@ -31,8 +31,11 @@ outputs:
   channel:
     description: preview or stable for one selected unit.
     value: ${{ steps.release.outputs.channel }}
+  plan:
+    description: JSON identity for a single active unit, empty for zero or multiple releases.
+    value: ${{ steps.release.outputs.plan }}
   plans:
-    description: JSON unit plan file and checksum list.
+    description: JSON array of active plans.
     value: ${{ steps.release.outputs.plans }}
   tag:
     description: Planned tag when exactly one unit releases.

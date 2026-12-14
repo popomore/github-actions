@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validatePlan, verifyCheckout, verifyRemoteSource, readUnit, sourcePath, git, digest, artifactVersion } from '../contract.mjs';
+import { parseSemanticTag, validatePlan, verifyCheckout, verifyRemoteSource, readUnit, sourcePath, git, digest, artifactVersion } from '../contract.mjs';
 import { artifacts, command, inside } from './files.mjs';
 import { publishAssets, inspectRelease } from './assets.mjs';
 import { formatError } from './github.mjs';
@@ -55,11 +55,14 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   // file). It is re-validated against the checkout and the source manifest here;
   // no checksum-bound transport is needed because the tag itself is the record.
   const plan = validatePlan(planFile ? JSON.parse(readFileSync(planFile, 'utf8')) : inputPlan);
-  if (plan.type && plan.type !== type) throw new Error('Adapter type differs from the release plan');
   verifyCheckout(plan, cwd, env, { dryRun });
   const { unit, manifestSha } = readUnit(cwd, plan.source_sha, plan.manifest_path);
-  if (unit.unit !== plan.unit || unit.type !== type || manifestSha !== plan.manifest_sha) throw new Error('Release plan differs from its source unit');
-  const policy = deliveryPolicy(unit, plan);
+  if (plan.type && unit.type !== plan.type) throw new Error('Adapter type differs from the release plan');
+  if (unit.unit !== plan.unit || manifestSha !== plan.manifest_sha) throw new Error('Release plan differs from its source unit');
+  // Additional typed outputs must be declared by the same immutable unit.
+  const companion = unit.flow === 'channels' && unit.type === 'assets' && type === 'image' && unit.image_delivery;
+  if (type !== unit.type && !companion) throw new Error('Adapter type differs from the release plan');
+  const policy = deliveryPolicy(companion ? { type, delivery: companion } : unit, plan);
   if (checkExisting) {
     if (type !== 'assets' || dryRun) throw new Error('check-existing is an assets publication check');
     const target = await inspectRelease({ plan, token, repository: repositoryOverride ?? policy.repository ?? plan.repository, apiUrl: env.GITHUB_API_URL, fetchImpl });
@@ -72,7 +75,7 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   }
   const workers = type === 'cloudflare-worker' ? workerTargets(policy).map(row => ({ ...row, directory: inside(cwd, row.directory), root: cwd, config: row.config ?? '', dryRun })) : [];
   workers.forEach(workerArgs);
-  const imagePolicy = type === 'image' ? imageGitopsPolicy(policy.gitops, plan, policy.image) : null;
+  const imagePolicy = type === 'image' ? imageGitopsPolicy(policy.gitops, plan, policy.image, { allowCompanion: Boolean(companion) }) : null;
   if (!dryRun && imagePolicy?.enabled && !gitopsToken) throw new Error('Image GitOps requires its explicit token before publication');
   const file = resolve(receiptFile || resolve(env.RUNNER_TEMP || cwd, `release-${type}-${plan.unit}-${plan.source_sha}-${digest(plan.tag).slice(0, 16)}.json`)), targetFile = file + '.target.json';
   const value = { ...plan, artifact_version: artifactVersion(plan), status: 'verified', artifacts: [], target: {}, stages: [], dry_run: dryRun,
@@ -88,8 +91,19 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   };
   try {
     if (!dryRun) {
-      if (env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== `refs/tags/${plan.tag}`) throw new Error('Delivery requires the original tag push event');
-      await verifyRemoteSource(plan, { token: sourceToken, apiUrl: env.GITHUB_API_URL, fetchImpl, cwd });
+      let ref = `refs/tags/${plan.tag}`;
+      if (unit.flow === 'channels') {
+        const preview = plan.channel === 'prerelease';
+        const identity = parseSemanticTag(plan.tag, unit.tag_prefix);
+        if (!['prerelease', 'stable'].includes(plan.channel) || plan.repository !== env.GITHUB_REPOSITORY || !plan.tag_object_sha ||
+            identity.version !== plan.version || identity.channel !== plan.channel) throw new Error('Invalid channel identity');
+        if (preview) {
+          if (!unit.auto_on_main) throw new Error('Preview is paused');
+          ref = 'refs/heads/main';
+        } else git(cwd, 'merge-base', '--is-ancestor', plan.source_sha, 'refs/remotes/origin/release');
+      }
+      if (env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== ref) throw new Error('Delivery requires the original tag push event');
+      await verifyRemoteSource({ ...plan, flow: unit.flow }, { token: sourceToken, apiUrl: env.GITHUB_API_URL, fetchImpl, cwd });
     }
     // Preparation belongs to the same product delivery (resources, migrations,
     // bindings, domains). Read-only validation never executes these hooks.

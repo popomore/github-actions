@@ -1,8 +1,6 @@
 name: CI
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   changes:
-    uses: ./.github/workflows/change-scope.yml
+    uses: ./.github/workflows/ci-scope.yml
     with:
       ci-config: .github/change-scope.json
   test:

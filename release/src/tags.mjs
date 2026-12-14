@@ -10,6 +10,7 @@ export async function createTag(plan, { token, apiUrl = 'https://api.github.com'
     if (!response.ok) { const error = new Error(`GitHub tag operation failed (${response.status})`); error.status = response.status; throw error; }
     return response.json();
   };
+  let objectSha;
   const inspect = async () => {
     let ref;
     try { ref = await api(`/git/ref/tags/${encodeURIComponent(plan.tag)}`); } catch (error) { if (error.status === 404) return false; throw error; }
@@ -19,18 +20,19 @@ export async function createTag(plan, { token, apiUrl = 'https://api.github.com'
     for (const key of ['unit', 'tag', 'version', 'channel', 'source_sha', 'repository', 'manifest_path', 'manifest_sha', 'notes', 'type'])
       if (saved[key] !== plan[key]) throw new Error(`Existing tag has conflicting ${key}`);
     if (saved.kind !== 'semantic-release' || object.object?.type !== 'commit' || object.object.sha !== plan.source_sha) throw new Error('Existing tag points to a different source');
+    objectSha = ref.object.sha;
     return true;
   };
   let created = false, refAttempted = false;
   try {
-    if (await inspect()) return { ...plan, status: 'exists', created: false };
+    if (await inspect()) return { ...plan, tag_object_sha: objectSha, status: 'exists', created: false };
     const tag = await api('/git/tags', 'POST', { tag: plan.tag, message: JSON.stringify({ ...plan, kind: 'semantic-release' }), object: plan.source_sha, type: 'commit' });
 
     refAttempted = true;
     try { await api('/git/refs', 'POST', { ref: `refs/tags/${plan.tag}`, sha: tag.sha }); created = true; }
     catch (error) { if (error.status !== 422 || !await inspect()) throw error; }
     if (!await inspect()) throw new Error('Created tag could not be verified');
-    return { ...plan, status: created ? 'created' : 'exists', created };
+    return { ...plan, tag_object_sha: objectSha, status: created ? 'created' : 'exists', created };
   } catch (error) {
     error.tag_write = { tag: plan.tag, status: created ? 'created' : !refAttempted ? 'not-created' : error.status >= 400 && error.status < 500 ? 'rejected' : 'unknown', created };
     throw error;

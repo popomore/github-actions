@@ -58,9 +58,10 @@ export function validatePlan(plan) {
 // Resolve the release identity for a tag push from the annotated tag and the
 // source manifest. The tag message is the immutable record written by the planner.
 export function resolveSource({ manifest, manifestPath, tag, sha, event, refType, refName, cwd = process.cwd() }) {
-  const requestedSha = fullSha(sha), branch = manifest.branch ?? 'main';
+  const requestedSha = fullSha(sha), branch = manifest.flow === 'channels' ? 'release' : manifest.branch ?? 'main';
   if (event !== 'push' || refType !== 'tag' || !tag || tag !== refName) throw new Error('Publication requires the triggering tag push');
   const identity = parseSemanticTag(safeTag(tag), manifest.tag_prefix ?? 'v');
+  if (manifest.flow === 'channels' && identity.channel === 'prerelease') throw new Error('Preview identity tags are not delivery events');
   if (identity.channel === 'prerelease' && manifest.prerelease !== 'preview') throw new Error('Unit does not declare a preview channel');
   if (git(cwd, 'cat-file', '-t', `refs/tags/${tag}`) !== 'tag') throw new Error('Expected an annotated tag');
   const sourceSha = fullSha(git(cwd, 'rev-parse', `refs/tags/${tag}^{commit}`));
@@ -95,6 +96,7 @@ export async function verifyRemoteSource(plan, { token, apiUrl, fetchImpl = fetc
   // Re-read the plan from the remote tag so a local checkout cannot vouch for itself.
   if (plan.tag_object_sha) {
     const saved = JSON.parse((await api.request('GET', api.repo(`/git/tags/${plan.tag_object_sha}`))).message);
+    if (plan.flow === 'channels' && (saved.kind !== 'semantic-release' || ['repository', 'unit', 'type', 'manifest_path', 'channel', 'notes'].some(key => saved[key] !== plan[key]))) throw new Error('Remote channel plan differs');
     if (saved.source_sha !== plan.source_sha || saved.tag !== plan.tag || saved.version !== plan.version || saved.manifest_sha !== plan.manifest_sha) throw new Error('Remote release tag plan differs');
   }
   void cwd;

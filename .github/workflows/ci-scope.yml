@@ -1,4 +1,4 @@
-name: Change scope
+name: "CI: scope"
 on:
   workflow_call:
     inputs:

@@ -1,22 +1,24 @@
 # Semantic-release flow
 
-A product release has three stages, each owned by one workflow:
+Set `"flow": "channels"`, `"branch": "main"` and `"prerelease": "preview"`
+in a semantic unit. Preserve the product's approved switches.
 
-| Stage | Trigger | Responsibility |
-| --- | --- | --- |
-| Plan and tag | push to the unit's `branch`, or explicit `workflow_dispatch` | [`release`](../release/action.yml) scopes Conventional Commits, runs semantic-release and creates the immutable annotated tag that records the plan. Unchanged is a normal outcome. |
-| Resolve | push of `refs/tags/<plan.tag>` | The product's `release-source` step re-derives the plan from the annotated tag and the source manifest (`resolveSource`), then the workflow builds the artifacts with the planned version. |
-| Deliver | same run, after build | One [delivery Action](actions/README.md) publishes the exact artifacts for that plan and writes a receipt. |
+| Event | Plan and delivery |
+| --- | --- |
+| main push with `auto_on_main` | Use the workflow token with contents write for the annotated preview identity. Build and deliver in that run from the single `plan` output. A preview tag push is rejected. |
+| release push with `auto_on_release` | Use a dedicated tag token to create the stable annotated tag. Do not deliver in the branch run. |
+| stable tag push | Fetch full history and release ancestry. Use `release-source` to read the saved plan and pass it to the specific delivery Action. |
+| PR or manual planning | Use dry-run without publishing credentials. Writes are rejected. |
 
-PRs and manual dispatch are read-only planning. The product workflow owns
-required checks, concurrency, permissions and credential mapping.
+The stable switch defaults to false. The planner returns `release=false`
+for an unchanged or disabled batch. A single active unit exposes `plan` and
+`channel`. For multiple units select by unit from the JSON array `plans`.
+Use the original plan without modifying its fields. An assets unit may declare
+an additional `image_delivery` map with its own preview and stable policies.
+Both Actions consume the same source identity. A product must explicitly invoke
+each Action and verify its receipts.
 
-## Channels
-
-A unit without `prerelease` produces stable `X.Y.Z` tags from an explicit
-dispatch. A unit with `"prerelease": "preview"` also produces `X.Y.Z-preview.N`
-tags automatically on main pushes; both channels carry the same plan shape and
-the delivery policy is selected from `unit.delivery.preview` / `unit.delivery.stable`.
+Existing manifests without `flow` retain their legacy tag and dispatch behavior.
 
 ## Configure concrete Actions
 

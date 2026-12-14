@@ -7,6 +7,7 @@ import { artifacts, command, fileHash } from '../src/delivery/files.mjs';
 import { publishNpm } from '../src/delivery/adapters.mjs';
 import { publishAssets, inspectRelease } from '../src/delivery/assets.mjs';
 import { GitHub, formatError } from '../src/delivery/github.mjs';
+import { imageGitopsPolicy } from '../src/delivery/image-gitops.mjs';
 function fixture() { const root = mkdtempSync(join(tmpdir(), 'release-assets-')); return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) }; }
 test('draft release resumes missing uploads, verifies all bytes and never overwrites conflicts', async () => {
   const f = fixture();
@@ -151,4 +152,22 @@ test('asset uploads retry transient fetch errors, clean starter remnants, and re
     );
     assert.equal(uploadAttempts, 3);
   } finally { f.cleanup(); }
+});
+
+test('imageGitopsPolicy accepts companion assets plans only when explicitly authorized', () => {
+  const policy = {
+    repository: 'fixture/homelab',
+    branch: 'main',
+    image: 'registry.example.com/fixture/app',
+    paths: [{ path: 'deploy/k3s/app.yaml', occurrences: 1 }],
+    channels: ['stable'],
+  };
+  const basePlan = { schema: 1, unit: 'fixture', tag: 'fixture-v1.2.3', version: '1.2.3', channel: 'stable', source_sha: 'a'.repeat(40), manifest_sha: 'b'.repeat(64), repository: 'fixture/source' };
+  const assetsPlan = { ...basePlan, type: 'assets' };
+  const npmPlan = { ...basePlan, type: 'npm' };
+  assert.throws(() => imageGitopsPolicy(policy, assetsPlan, policy.image), /requires an image release plan/);
+  const allowed = imageGitopsPolicy(policy, assetsPlan, policy.image, { allowCompanion: true });
+  assert.equal(allowed.enabled, true);
+  assert.equal(assetsPlan.type, 'assets');
+  assert.throws(() => imageGitopsPolicy(policy, npmPlan, policy.image, { allowCompanion: true }), /requires an image release plan/);
 });

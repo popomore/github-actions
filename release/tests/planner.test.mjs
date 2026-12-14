@@ -217,3 +217,29 @@ test('planning rejects dangling package symlinks before writing outside its disp
   await assert.rejects(plan(), /Package configuration must stay inside/);
   assert.equal(existsSync(target), false);
 });
+
+test('channel planning keeps independent switches and prohibits manual writes', async t => {
+  const { releaseRoute } = await import('../src/unit.mjs');
+  const { cwd, commit } = fixture(t);
+  const file = resolve(cwd, '.release/app.json');
+  const unit = { ...JSON.parse(readFileSync(file)), flow: 'channels' };
+  assert.equal(releaseRoute(unit, 'release').enabled, false);
+  assert.equal(releaseRoute(unit, 'main').preview, true);
+  assert.equal(releaseRoute(unit, 'topic').enabled, false);
+  assert.throws(() => validateUnit({ ...unit, auto_on_release: 'false' }), /channel policy/);
+  unit.auto_on_release = true;
+  assert.deepEqual(releaseRoute(unit, 'release'), { branch: 'release', enabled: true, preview: false });
+  writeFileSync(file, JSON.stringify(unit));
+  const sha = commit('fix: verify the channel policy');
+  const output = resolve(cwd, '.git/outputs');
+  const run = (event, branch, dryRun) => execFileSync(process.execPath, [fileURLToPath(new URL('../src/action.mjs', import.meta.url))], {
+    cwd, env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_REF_NAME: branch, GITHUB_REF_TYPE: 'branch',
+      GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', RELEASE_MANIFEST: '.release/app.json', RELEASE_DRY_RUN: dryRun,
+      GITHUB_OUTPUT: output, RELEASE_RECEIPT_FILE: resolve(cwd, '.git/receipt') }, stdio: 'pipe' });
+  assert.throws(() => run('workflow_dispatch', 'main', 'false'), /read-only/);
+  run('push', 'main', 'true');
+  assert.match(readFileSync(output, 'utf8'), /channel=preview\n/);
+  run('push', 'release', 'true');
+  const plans = readFileSync(output, 'utf8').split('\n').filter(line => line.startsWith('plan=')).map(line => JSON.parse(line.slice(5)));
+  assert.deepEqual(plans.map(item => item.version), ['1.0.1-preview.1', '1.0.1']);
+});

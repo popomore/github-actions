@@ -10,7 +10,7 @@ const keys = (value, allowed) => value && typeof value === 'object' && !Array.is
 
 // This policy is read from the approved source manifest, never from a workflow
 // input or an image-build result. A missing policy keeps non-GitOps users intact.
-export function imageGitopsPolicy(value, plan, image) {
+export function imageGitopsPolicy(value, plan, image, { allowCompanion = false } = {}) {
   if (value === undefined) return null;
   need(keys(value, ['repository', 'branch', 'image', 'paths', 'channels']), 'Invalid image GitOps policy');
   need(typeof value.repository === 'string' && /^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(value.repository) && !value.repository.includes('..'), 'Invalid image GitOps repository');
@@ -28,7 +28,7 @@ export function imageGitopsPolicy(value, plan, image) {
   const channels = value.channels ?? ['stable'];
   need(Array.isArray(channels) && channels.length > 0 && new Set(channels).size === channels.length && channels.every(channel => ['stable', 'prerelease'].includes(channel)), 'Invalid image GitOps channels');
   validatePlan(plan);
-  need(plan.type === 'image', 'Image GitOps requires an image release plan');
+  need(plan.type === 'image' || (allowCompanion && plan.type === 'assets'), 'Image GitOps requires an image release plan');
   return { ...value, channels, enabled: channels.includes(plan.channel) };
 }
 
