@@ -1,5 +1,5 @@
 import { openAsBlob } from 'node:fs';
-import { GitHub, GitHubError } from './github.mjs';
+import { GitHub, GitHubError, formatError } from './github.mjs';
 import { sha256, validatePlan } from './files.mjs';
 
 export function assetState(plan, files) {
@@ -8,9 +8,22 @@ export function assetState(plan, files) {
   return { schema: 1, identity, unit: plan.unit, version: plan.version, files: files.map(({ name, size, sha256 }) => ({ name, size, sha256 })).sort((a, b) => a.name.localeCompare(b.name)) };
 }
 async function readAsset(api, token, asset, fetchImpl) {
-  const response = await fetchImpl(`${api.apiUrl}${api.repo(`/releases/assets/${asset.id}`)}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/octet-stream' }, signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) throw new Error(`Cannot read release asset (${response.status})`);
-  return response;
+  for (let attempt = 0; ; attempt++) {
+    let response;
+    try {
+      response = await fetchImpl(`${api.apiUrl}${api.repo(`/releases/assets/${asset.id}`)}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/octet-stream' }, signal: AbortSignal.timeout(60_000) });
+    } catch (error) {
+      if (attempt < 2) { await api.sleep(1000 * 2 ** attempt); continue; }
+      throw new Error(`Cannot read release asset ${asset.name ?? asset.id}: ${formatError(error)}`, { cause: error });
+    }
+    if (attempt < 2 && (response.status === 429 || response.status >= 500)) {
+      await response.arrayBuffer();
+      await api.sleep(1000 * 2 ** attempt);
+      continue;
+    }
+    if (!response.ok) throw new Error(`Cannot read release asset (${response.status})`);
+    return response;
+  }
 }
 async function assetDigest(api, token, asset, fetchImpl) {
   if (/^sha256:[a-f0-9]{64}$/.test(asset.digest ?? '')) return asset.digest.slice(7);
@@ -28,8 +41,8 @@ async function findRelease(api, tag) {
   if (matches.length > 1) throw new Error('Ambiguous releases for this tag; refusing to choose a draft');
   return matches[0];
 }
-export async function inspectRelease({ plan, token, repository, apiUrl, fetchImpl = fetch }) {
-  const api = new GitHub({ token, repository, apiUrl, fetchImpl });
+export async function inspectRelease({ plan, token, repository, apiUrl, fetchImpl = fetch, sleep }) {
+  const api = new GitHub({ token, repository, apiUrl, fetchImpl, sleep });
   const release = await findRelease(api, plan.tag);
   if (!release) return { exists: false, complete: false };
   const identity = assetState(plan, []).identity;
@@ -50,11 +63,11 @@ export async function inspectRelease({ plan, token, repository, apiUrl, fetchImp
   }
   return { exists: true, complete: !release.draft, draft: Boolean(release.draft), url: release.html_url, release_id: release.id, identity };
 }
-export async function publishAssets({ plan, files, token, repository, notes = '', draftOnly = false, apiUrl, fetchImpl = fetch }) {
+export async function publishAssets({ plan, files, token, repository, notes = '', draftOnly = false, apiUrl, fetchImpl = fetch, sleep }) {
   if (!plan.tag) throw new Error('GitHub assets require a release tag');
   if (files.some(file => file.name === 'release-manifest.json')) throw new Error('release-manifest.json is reserved');
   const state = assetState(plan, files), marker = `<!-- release-delivery:${state.identity} -->`;
-  const api = new GitHub({ token, repository, apiUrl, fetchImpl });
+  const api = new GitHub({ token, repository, apiUrl, fetchImpl, sleep });
   let release = await findRelease(api, plan.tag);
   if (release && !release.body?.includes(marker)) throw new Error('Existing release is not owned by this source/manifest identity');
   if (!release) {
@@ -70,24 +83,37 @@ export async function publishAssets({ plan, files, token, repository, notes = ''
   let remote = await api.list(api.repo(`/releases/${release.id}/assets`));
   if (remote.some(asset => !expected.some(file => file.name === asset.name))) throw new Error('Release contains unexpected assets');
   for (const file of expected) {
-    let old = remote.find(asset => asset.name === file.name);
-    if (old?.state === 'starter') {
-      if (!release.draft) throw new Error('Published release contains an incomplete starter asset');
-      await api.request('DELETE', api.repo(`/releases/assets/${old.id}`));
-      old = undefined;
+    for (let attempt = 0; ; attempt++) {
+      if (attempt > 0) remote = await api.list(api.repo(`/releases/${release.id}/assets`));
+      let old = remote.find(asset => asset.name === file.name);
+      if (old?.state === 'starter') {
+        if (!release.draft) throw new Error('Published release contains an incomplete starter asset');
+        await api.request('DELETE', api.repo(`/releases/assets/${old.id}`));
+        old = undefined;
+      }
+      if (old) {
+        if (old.size !== file.size || await digest(old) !== file.sha256) throw new Error(`Release asset conflict: ${file.name}`);
+        break;
+      }
+      if (!release.draft) throw new Error('Published release is incomplete; refusing to mutate it');
+      const url = new URL(release.upload_url.split('{')[0]);
+      const trusted = new URL(api.apiUrl);
+      if (!(url.protocol === 'https:' && url.hostname === 'uploads.github.com') && url.origin !== trusted.origin) throw new Error('Untrusted asset upload URL');
+      url.searchParams.set('name', file.name);
+      const body = file.bytes ?? await openAsBlob(file.path);
+      let response;
+      try {
+        response = await fetchImpl(url, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' }, body, signal: AbortSignal.timeout(600_000) });
+      } catch (error) {
+        if (attempt < 2) {
+          await api.sleep(1000 * 2 ** attempt);
+          continue;
+        }
+        throw new Error(`Asset upload failed for ${file.name} (${url.origin}${url.pathname}): ${formatError(error)}`, { cause: error });
+      }
+      if (!response.ok) throw new Error(`Asset upload failed (${response.status}); re-read release state before retrying`);
+      break;
     }
-    if (old) {
-      if (old.size !== file.size || await digest(old) !== file.sha256) throw new Error(`Release asset conflict: ${file.name}`);
-      continue;
-    }
-    if (!release.draft) throw new Error('Published release is incomplete; refusing to mutate it');
-    const url = new URL(release.upload_url.split('{')[0]);
-    const trusted = new URL(api.apiUrl);
-    if (!(url.protocol === 'https:' && url.hostname === 'uploads.github.com') && url.origin !== trusted.origin) throw new Error('Untrusted asset upload URL');
-    url.searchParams.set('name', file.name);
-    const body = file.bytes ?? await openAsBlob(file.path);
-    const response = await fetchImpl(url, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' }, body, signal: AbortSignal.timeout(600_000) });
-    if (!response.ok) throw new Error(`Asset upload failed (${response.status}); re-read release state before retrying`);
   }
   remote = await api.list(api.repo(`/releases/${release.id}/assets`));
   for (const file of expected) {

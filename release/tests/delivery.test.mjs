@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { artifacts, command, fileHash } from '../src/delivery/files.mjs';
 import { publishNpm } from '../src/delivery/adapters.mjs';
 import { publishAssets, inspectRelease } from '../src/delivery/assets.mjs';
+import { GitHub, formatError } from '../src/delivery/github.mjs';
 function fixture() { const root = mkdtempSync(join(tmpdir(), 'release-assets-')); return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) }; }
 test('draft release resumes missing uploads, verifies all bytes and never overwrites conflicts', async () => {
   const f = fixture();
@@ -80,4 +81,74 @@ test('failed command diagnostics retain bounded stdout/stderr while redacting cr
   assert.throws(() => command([process.execPath, '-e', 'console.log("packing failed");console.error("registry rejected",process.env.FIXTURE_TOKEN);process.exit(7)'], { env: { ...process.env, FIXTURE_TOKEN: secret } }), error => {
     assert.match(error.message, /packing failed/); assert.match(error.message, /registry rejected/); assert.ok(!error.message.includes(secret)); assert.match(error.message, /REDACTED/); return true;
   });
+});
+
+test('GitHub client retries transient network errors on idempotent methods and preserves error causes', async () => {
+  const networkError = () => new TypeError('fetch failed', { cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }) });
+  assert.equal(formatError(networkError()), 'fetch failed: Connect Timeout Error [UND_ERR_CONNECT_TIMEOUT]');
+  let getAttempts = 0, postAttempts = 0;
+  const api = new GitHub({
+    token: 'fixture-token',
+    repository: 'fixture/source',
+    sleep: async () => {},
+    fetchImpl: async (_url, options = {}) => {
+      if (options.method === 'GET') {
+        if (++getAttempts < 3) throw networkError();
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      postAttempts++;
+      throw networkError();
+    },
+  });
+  assert.deepEqual(await api.request('GET', '/repos/fixture/source'), { ok: true });
+  assert.equal(getAttempts, 3);
+  await assert.rejects(api.request('POST', '/repos/fixture/source/releases', { tag_name: 'v1' }), /GitHub POST \/repos\/fixture\/source\/releases failed: fetch failed: Connect Timeout Error \[UND_ERR_CONNECT_TIMEOUT\]/);
+  assert.equal(postAttempts, 1);
+});
+
+test('asset uploads retry transient fetch errors, clean starter remnants, and report causes on exhaustion', async () => {
+  const f = fixture();
+  let release, remote = [], id = 0, uploadAttempts = 0, deletes = 0;
+  const payloads = new Map();
+  const respond = (data, status = 200) => new Response(JSON.stringify(data), { status });
+  const networkError = () => new TypeError('fetch failed', { cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }) });
+  const makeFetch = failLimit => async (url, options = {}) => {
+    const path = new URL(url).pathname, method = options.method ?? 'GET';
+    if (path.endsWith('/releases/tags/fixture-v1.2.3')) return release && !release.draft ? respond(release) : respond({}, 404);
+    if (path.endsWith('/releases') && method === 'GET') return respond(release ? [release] : []);
+    if (path.endsWith('/releases') && method === 'POST') { release = { ...JSON.parse(options.body), id: 1, upload_url: 'https://uploads.github.com/assets{?name}', html_url: 'https://github.com/fixture/source/releases/tag/fixture-v1.2.3' }; return respond(release); }
+    if (path.endsWith('/assets') && method === 'GET') return respond(remote);
+    if (/\/releases\/assets\/\d+$/.test(path)) {
+      const assetId = Number(path.split('/').at(-1));
+      if (method === 'DELETE') { deletes++; remote = remote.filter(a => a.id !== assetId); return new Response(null, { status: 204 }); }
+      return new Response(payloads.get(assetId));
+    }
+    if (path === '/assets' && method === 'POST') {
+      const name = new URL(url).searchParams.get('name');
+      if (name === 'pkg.tgz' && ++uploadAttempts <= failLimit) {
+        if (uploadAttempts === 1) remote.push({ id: ++id, name, size: 0, state: 'starter' });
+        throw networkError();
+      }
+      const bytes = Buffer.isBuffer(options.body) ? options.body : Buffer.from(await options.body.arrayBuffer());
+      const { sha256 } = await import('../src/delivery/files.mjs');
+      remote.push({ id: ++id, name, size: bytes.length, digest: `sha256:${sha256(bytes)}` }); payloads.set(id, bytes); return respond({});
+    }
+    if (path.endsWith('/releases/1') && method === 'PATCH') { release.draft = false; return respond(release); }
+    throw new Error(`Unexpected ${method} ${path}`);
+  };
+  try {
+    writeFileSync(join(f.root, 'pkg.tgz'), 'checked bytes');
+    const plan = { schema: 1, unit: 'fixture', tag: 'fixture-v1.2.3', version: '1.2.3', channel: 'stable', source_sha: 'a'.repeat(40), manifest_sha: 'b'.repeat(64), repository: 'fixture/source' };
+    const result = await publishAssets({ plan, files: artifacts(['pkg.tgz'], f.root), repository: 'fixture/source', token: 'fixture-token', fetchImpl: makeFetch(2), sleep: async () => {} });
+    assert.equal(result.draft, false);
+    assert.equal(uploadAttempts, 3);
+    assert.equal(deletes, 1);
+
+    release = undefined; remote = []; payloads.clear(); uploadAttempts = 0; deletes = 0;
+    await assert.rejects(
+      publishAssets({ plan, files: artifacts(['pkg.tgz'], f.root), repository: 'fixture/source', token: 'fixture-token', fetchImpl: makeFetch(3), sleep: async () => {} }),
+      /Asset upload failed for pkg\.tgz \(https:\/\/uploads\.github\.com\/assets\): fetch failed: Connect Timeout Error \[UND_ERR_CONNECT_TIMEOUT\]/
+    );
+    assert.equal(uploadAttempts, 3);
+  } finally { f.cleanup(); }
 });

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parseSemanticTag, validatePlan, verifyCheckout, verifyRemoteSource, readUnit, sourcePath, git, digest, artifactVersion } from '../contract.mjs';
 import { artifacts, command, inside } from './files.mjs';
 import { publishAssets, inspectRelease } from './assets.mjs';
+import { formatError } from './github.mjs';
 import { publishNpm, publishPython, releaseImage, releaseWorker, workerArgs } from './adapters.mjs';
 import { imageGitopsPolicy, updateImageGitops } from './image-gitops.mjs';
 import { githubGitopsApi } from './gitops-api.mjs';
@@ -156,7 +157,7 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   } catch (error) {
     value.status = published || writeAttempted ? 'partial' : 'failed';
     if (writeAttempted && !published) value.remote_outcome = 'unknown; inspect remote state before retrying';
-    value.error = error.message;
+    value.error = formatError(error);
     writeReceipt(value, file, env);
     throw error;
   }
@@ -168,4 +169,4 @@ export async function main(env = process.env) {
     files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, repository: env.RELEASE_REPOSITORY || undefined, draftOnly: env.RELEASE_DRAFT_ONLY === 'true', notes: env.RELEASE_NOTES_FILE ? readFileSync(env.RELEASE_NOTES_FILE, 'utf8') : undefined, checkExisting: env.RELEASE_CHECK_EXISTING === 'true', dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
     sourceToken: env.RELEASE_SOURCE_TOKEN || env.RELEASE_TOKEN, gitopsToken: env.RELEASE_GITOPS_TOKEN, receiptFile: env.RELEASE_RECEIPT_FILE, env });
 }
-if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main().then(() => { if (!process.env.GITHUB_STEP_SUMMARY) console.log('delivery complete'); }).catch(error => { console.error(error.message); process.exitCode = 1; });
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main().then(() => { if (!process.env.GITHUB_STEP_SUMMARY) console.log('delivery complete'); }).catch(error => { console.error(formatError(error)); process.exitCode = 1; });
