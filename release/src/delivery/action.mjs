@@ -56,6 +56,7 @@ export async function deliverNpmGroup({ files, policy, common, publish, records,
   if (policy.package !== undefined || !Array.isArray(names) || !names.length ||
       names.length !== files.length || new Set(names).size !== names.length ||
       names.some(name => typeof name !== 'string' || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) ||
+      (policy.access === 'restricted' && names.some(name => !name.startsWith('@'))) ||
       files.some(file => !file.name.endsWith('.tgz'))) {
     throw new Error('Expected one ordered tarball for each distinct npm package');
   }
@@ -111,6 +112,10 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   const hook = phase => {
     if (!policy[phase] || dryRun) return;
     const path = file + `.${phase}.${env.GITHUB_RUN_ID ?? 'local'}.${env.GITHUB_RUN_ATTEMPT ?? '1'}.json`;
+    if (!planFile) {
+      planFile = path + '.plan.json';
+      writeFileSync(planFile, JSON.stringify(plan), { flag: 'wx' });
+    }
     if (phase !== 'verify') writeAttempted = !dryRun;
     writeFileSync(targetFile, JSON.stringify(value.target, null, 2) + '\n');
     value.stages.push({ phase, ...runHook(phase, policy[phase], { cwd, plan, planFile, targetFile, receiptFile: path, env }) });
@@ -137,7 +142,7 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
     const names = selectedFiles ?? policy.files;
     const files = ['assets', 'npm', 'python'].includes(type) ? artifacts(names, cwd) : [];
     value.artifacts = files.map(({ path, ...entry }) => entry);
-    writeAttempted = !dryRun;
+    if (type !== 'npm' || policy.packages === undefined) writeAttempted = !dryRun;
     if (type === 'assets') {
       const repository = repositoryOverride ?? policy.repository ?? plan.repository;
       const explicitNotes = noteOverride ?? (policy.notes_file ? git(cwd, 'show', `${plan.source_sha}:${sourcePath(policy.notes_file)}`) : undefined);
@@ -148,7 +153,6 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
       const publish = publishers.npm ?? publishNpm;
       const common = { version: value.artifact_version, registry: policy.registry, access: policy.access, distTag: policy.dist_tag, dryRun };
       if (policy.packages !== undefined) {
-        writeAttempted = false;
         value.target = { packages: [] };
         await deliverNpmGroup({ files, policy, common, publish, records: value.target.packages,
           beforeWrite: () => { writeAttempted = true; } });
