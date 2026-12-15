@@ -32,8 +32,10 @@ Preview-only profiles reject stable tags. Stable signing is Developer ID.
 
 ### Installed preview clients
 
-For an assets unit whose installed updater requires timestamp tags, set
+For a `flow: channels` assets unit whose installed updater requires timestamp tags, set
 `preview_tag_compatibility` to `timestamp` alongside `prerelease: preview`.
+Earlier manifests remain readable for history, but the Action refuses
+to route new timestamp releases through legacy tag delivery.
 The planner still decides one semantic preview. Its public tag and artifact
 version use the commit timestamp and short source hash. The outer Action
 output remains `channel=preview`. The original JSON records `channel=timestamp`,

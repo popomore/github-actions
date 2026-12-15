@@ -290,10 +290,10 @@ test('channel action emits the installed-client identity only for opt-in main pr
   writeFileSync(file, JSON.stringify(unit));
   const sha = commit('fix(app): keep preview clients compatible');
   const timestamp = git('log', '-1', '--format=%ct', sha);
-  function dryRun(branch) {
+  function dryRun(branch, source = sha) {
     const output = resolve(cwd, '.git', branch + '-output');
     execFileSync(process.execPath, [fileURLToPath(new URL('../src/action.mjs', import.meta.url))], { cwd,
-      env: { ...process.env, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'workflow_dispatch',
+      env: { ...process.env, GITHUB_SHA: source, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'workflow_dispatch',
         GITHUB_REF_NAME: branch, GITHUB_REF_TYPE: 'branch', GITHUB_OUTPUT: output, RELEASE_DRY_RUN: 'true',
         RELEASE_MANIFEST_DIRECTORY: '.release', RELEASE_RECEIPT_FILE: output + '.json',
         RELEASE_TAG_TOKEN: '', GH_TOKEN: '', GITHUB_TOKEN: '' }, stdio: 'pipe' });
@@ -312,6 +312,11 @@ test('channel action emits the installed-client identity only for opt-in main pr
   assert.equal(stable.tag, 'app-v1.0.1');
   assert.equal(stable.plan.channel, 'stable');
   assert.equal(stable.plan.semantic_tag, undefined);
+  assert.equal(git('tag', '--list'), 'app-v1.0.0');
+  delete unit.flow;
+  writeFileSync(file, JSON.stringify(unit));
+  const legacy = commit('fix(app): prevent unsupported legacy delivery');
+  assert.throws(() => dryRun('main', legacy), /Timestamp preview delivery requires flow: channels/);
   assert.equal(git('tag', '--list'), 'app-v1.0.0');
   for (const patch of [{ type: 'image' }, { prerelease: undefined }, { preview_tag_compatibility: 'unknown' }]) {
     assert.throws(() => validateUnit({ ...unit, ...patch }));

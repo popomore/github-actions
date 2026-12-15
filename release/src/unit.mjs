@@ -31,6 +31,10 @@ export function validateUnit(unit) {
   return unit;
 }
 export function releaseRoute(unit, branch) {
+  // Historical manifests remain readable for planning and immutable tag recovery.
+  if (unit.preview_tag_compatibility === 'timestamp' && unit.flow !== 'channels') {
+    throw new Error('Timestamp preview delivery requires flow: channels');
+  }
   if (unit.flow !== 'channels') return { branch: unit.branch, enabled: unit.auto_on_main, preview: unit.prerelease === 'preview' };
   if (branch === 'release') return { branch, enabled: unit.auto_on_release === true, preview: false };
   return { branch: 'main', enabled: branch === 'main' && unit.auto_on_main, preview: true };
