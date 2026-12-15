@@ -26,6 +26,20 @@ export function deliveryPolicy(unit, plan) {
   if (unit.type === 'npm' && (policy.dist_tag === 'latest' && channel === 'preview' || !policy.dist_tag)) throw new Error('Preview cannot update the npm latest channel');
   return policy;
 }
+export async function deliverImage(options, archive, publish = releaseImage) {
+  if (archive === undefined) return publish(options);
+  if (typeof archive !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar$/.test(archive) ||
+      (options.platforms ?? '').includes(',')) throw new Error('A portable image needs one platform and a local Docker tar filename');
+  if (lstatSync(archive, { throwIfNoEntry: false })) throw new Error('Refusing to replace an existing portable archive');
+  const built = await publish({ ...options, push: false, output: archive });
+  if (built.archive_format !== 'docker' || built.archive !== archive || !/^[a-f0-9]{64}$/.test(built.archive_sha256 ?? '')) {
+    throw new Error('Missing portable Docker archive evidence');
+  }
+  if (!options.push) return built;
+  // The existing importer verifies the digest, source label and tag before pushing.
+  return publish({ ...options, output: archive, loadArchive: archive, archiveSha256: built.archive_sha256 });
+}
+
 function writeReceipt(receipt, file, env) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(receipt, null, 2) + '\n');
@@ -49,20 +63,6 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
       || !Array.isArray(result.checks) || !result.checks.length || result.checks.some(row => typeof row.name !== 'string' || !row.name || row.passed !== true))) throw new Error('Runtime verification requires an observed revision and passing business checks');
   return result;
 }
-export async function deliverImage(options, archive, publish = releaseImage) {
-  if (archive === undefined) return publish(options);
-  if (typeof archive !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar$/.test(archive) ||
-      (options.platforms ?? '').includes(',')) throw new Error('A portable image needs one platform and a local Docker tar filename');
-  if (lstatSync(archive, { throwIfNoEntry: false })) throw new Error('Refusing to replace an existing portable archive');
-  const built = await publish({ ...options, push: false, output: archive });
-  if (built.archive_format !== 'docker' || built.archive !== archive || !/^[a-f0-9]{64}$/.test(built.archive_sha256 ?? '')) {
-    throw new Error('Missing portable Docker archive evidence');
-  }
-  if (!options.push) return built;
-  // The existing importer verifies the digest, source label and tag before pushing.
-  return publish({ ...options, output: archive, loadArchive: archive, archiveSha256: built.archive_sha256 });
-}
-
 export async function deliver({ type, plan: inputPlan, planFile, files: selectedFiles, repository: repositoryOverride, notes: noteOverride, draftOnly = false, checkExisting = false, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
   if (!['assets', 'npm', 'python', 'image', 'cloudflare-worker'].includes(type)) throw new Error('Unsupported delivery type');
   // The plan is the identity resolved by the release-source step (or its receipt
