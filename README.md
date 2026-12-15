@@ -20,6 +20,7 @@ popomore projects.
 | [`release`](release/action.yml) | Plan scoped releases and create immutable annotated tags. |
 | [`release-source`](release-source/action.yml) | Resolve the plan recorded in an annotated tag. |
 | [`release-assets`](release-assets/action.yml) | Publish an exact GitHub Release asset set. |
+| [`apple-macos-release`](docs/apple-macos-release.md) | Verify source-bound macOS plans and retain signed bytes for product adapters. |
 | [`release-npm`](release-npm/action.yml) | Verify and publish a packed npm package. |
 | [`release-python`](release-python/action.yml) | Verify and upload wheel/sdist distributions. |
 | [`release-image`](release-image/action.yml) | Build/publish an immutable image and its approved image-reference update. |
