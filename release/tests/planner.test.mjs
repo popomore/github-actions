@@ -253,6 +253,7 @@ test('a timestamp preview adapter retains installed-client discovery while core 
   const first = await plan(true), timestamp = git('log', '-1', '--format=%ct');
   const compatible = previewCompatibilityPlan(first, timestamp);
   assert.match(compatible.tag, /^app-v1\.1\.0\.[1-9][0-9]*-[a-f0-9]{7}$/);
+  assert.ok(compatible.notes.includes('/compare/app-v1.0.0...' + compatible.tag), compatible.notes);
   delete compatible.type; // Historical annotations predate typed delivery.
   git('tag', '-a', compatible.tag, '-m', JSON.stringify(compatible));
   const retry = await plan(true);
@@ -278,7 +279,11 @@ test('a timestamp preview adapter retains installed-client discovery while core 
   compatible.manifest_sha = 'f'.repeat(64);
   await assert.rejects(createTag(recovered, options), /historical preview policy/);
   commit('fix(app): preserve selection');
-  assert.equal((await plan(true)).version, '1.1.0-preview.2');
+  const second = await plan(true);
+  assert.equal(second.version, '1.1.0-preview.2');
+  assert.equal(second.previous_tag, first.tag);
+  const next = previewCompatibilityPlan(second, git('log', '-1', '--format=%ct'));
+  assert.ok(next.notes.includes('/compare/' + compatible.tag + '...' + next.tag), next.notes);
   assert.equal((await plan(false)).version, '1.1.0');
   assert.equal(git('tag', '--list', '*-preview.*'), '');
 });

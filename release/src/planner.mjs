@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { git, digest, sourcePath } from './contract.mjs';
-import { canonicalPreview } from './tags.mjs';
+import { canonicalPreview, previewCompatibilityPlan } from './tags.mjs';
 export { git, digest };
 import { validateUnit, matchPaths } from './unit.mjs';
 
@@ -60,6 +60,7 @@ export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = 
     git(root, 'clone', '--mirror', '--shared', resolve(cwd), mirror);
     git(mirror, 'update-ref', `refs/heads/${unit.branch}`, sourceSha);
     git(mirror, 'symbolic-ref', 'HEAD', `refs/heads/${unit.branch}`);
+    const publicTags = new Map();
     // Annotated plans are the durable channel record. Rehydrate core's channel
     // notes and explicitly declared legacy preview projections only in this mirror.
     for (const tag of git(mirror, 'tag', '--list', unit.tag_prefix + '*').split('\n').filter(Boolean)) {
@@ -83,6 +84,7 @@ export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = 
             (saved.type !== undefined && saved.type !== 'assets')) throw new Error('Unexpected historical preview policy');
         const original = canonicalPreview(saved, git(mirror, 'log', '-1', '--format=%ct', source));
         semanticTag = original.tag;
+        publicTags.set(semanticTag, tag);
         if (git(mirror, 'tag', '--list', semanticTag)) throw new Error('Conflicting semantic preview tags');
         // Old annotations omitted the type. Only the verified historical manifest can supply it.
         git(mirror, '-c', 'user.name=Release planner', '-c', 'user.email=planner@example.invalid',
@@ -114,7 +116,15 @@ export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = 
         return analyzeCommits({ preset: 'conventionalcommits' }, { ...context, commits: scopedCommits(work, context.commits, unit) });
       },
       async generateNotes(_config, context) {
+        // Only the release-note generator sees public tags. Core keeps semantic history.
+        const { lastRelease, nextRelease } = context;
+        const currentTag = preview && unit.preview_tag_compatibility === 'timestamp'
+          ? previewCompatibilityPlan({ tag: nextRelease.gitTag, version: nextRelease.version,
+            channel: 'prerelease', source_sha: sourceSha }, git(mirror, 'log', '-1', '--format=%ct', sourceSha)).tag
+          : nextRelease.gitTag;
         return generateNotes({ preset: 'conventionalcommits' }, { ...context,
+          lastRelease: { ...lastRelease, gitTag: publicTags.get(lastRelease.gitTag) ?? lastRelease.gitTag },
+          nextRelease: { ...nextRelease, gitTag: currentTag },
           commits: scopedCommits(work, context.commits, unit),
           options: { ...context.options, repositoryUrl: `https://github.com/${repository}.git` } });
       },
