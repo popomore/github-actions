@@ -157,3 +157,17 @@ test('timestamp channel delivery requires an exact declared projection of the so
     assert.throws(() => projectChannel(JSON.stringify({ ...projected, ...patch }), channelEnv, policy, timestamp));
   }
 });
+
+test('only an unpublished first channel build can proceed without signed packages', async () => {
+  const { guardBuild } = await import('../src/apple-pipeline.mjs');
+  const initial = { APPLE_SOURCE_MODE: 'channels', GITHUB_RUN_ATTEMPT: '1', APPLE_CHANNEL_PLAN: '{"created":true}' };
+  for (const branch of ['main', 'release']) {
+    const plan = { branch, tag: 'v1.2.3' };
+    await guardBuild(plan, initial, async (path, _, optional) => {
+      assert.equal(path, 'releases/tags/v1.2.3'); assert.equal(optional, true); return null;
+    });
+    await assert.rejects(guardBuild(plan, initial, async () => ({ id: 1 })), /recover/);
+    await assert.rejects(guardBuild(plan, { ...initial, GITHUB_RUN_ATTEMPT: '2' }, async () => null), /recover/);
+  }
+  await assert.rejects(guardBuild({ branch: 'main' }, { ...initial, APPLE_CHANNEL_PLAN: '{"created":false}' }, async () => null), /recover/);
+});

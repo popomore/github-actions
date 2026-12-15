@@ -260,6 +260,23 @@ test('a timestamp preview adapter retains installed-client discovery while core 
   assert.equal(retry.tag, first.tag); assert.equal(retry.version, first.version);
   const recovered = previewCompatibilityPlan(retry, timestamp);
   for (const key of ['tag', 'version', 'semantic_tag', 'semantic_version', 'notes', 'channel']) assert.equal(recovered[key], compatible[key]);
+  const { createTag } = await import('../src/tags.mjs');
+  const { verifyRemoteSource } = await import('../src/contract.mjs');
+  const options = { cwd, token: 'fixture', fetchImpl: async (url, { method }) => {
+    assert.equal(method, 'GET');
+    return Response.json(url.includes('/git/ref/') ? { object: { type: 'tag', sha: git('rev-parse', compatible.tag) } }
+      : { message: JSON.stringify(compatible), object: { type: 'commit', sha: compatible.source_sha } });
+  } };
+  const existing = await createTag(recovered, options);
+  assert.equal(existing.created, false);
+  await verifyRemoteSource({ ...existing, flow: 'channels' }, { ...options, timestampPreview: true });
+  const qa = repository => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../src/source.mjs', import.meta.url))],
+    { cwd, stdio: 'pipe', env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repository, GITHUB_SHA: first.source_sha,
+      GITHUB_REF_TYPE: 'branch', RELEASE_MANIFEST: '.release/app.json' } }));
+  assert.equal(qa(first.repository).version, first.version);
+  assert.throws(() => qa('another/repo'), /Unexpected preview origin/);
+  compatible.manifest_sha = 'f'.repeat(64);
+  await assert.rejects(createTag(recovered, options), /historical preview policy/);
   commit('fix(app): preserve selection');
   assert.equal((await plan(true)).version, '1.1.0-preview.2');
   assert.equal((await plan(false)).version, '1.1.0');

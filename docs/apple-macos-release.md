@@ -23,6 +23,11 @@ and verify publication before updating its channel feed.
 
 Recover the initial plan and signed files from artifacts of the same run.
 Pass the original input bytes again. A changed digest fails closed.
+When signed packages are absent, only the first run attempt can build.
+A preview must have created its identity tag in that run. Both channels
+check for a published GitHub release before building. Later attempts
+without retained packages require manual recovery, even if the initial
+attempt failed before signing.
 Preview-only profiles reject stable tags. Stable signing is Developer ID.
 
 ### Installed preview clients

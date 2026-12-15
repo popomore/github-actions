@@ -2,7 +2,8 @@
 // manifest. A branch dry-run reports the current identity without a tag.
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { readUnit, resolveSource, git, parseSemanticTag, safeTag } from './contract.mjs';
+import { canonicalPreview } from './tags.mjs';
+import { historicalPreviewType, readUnit, resolveSource, git, parseSemanticTag, safeTag } from './contract.mjs';
 const input = (name, fallback = '') => process.env[`RELEASE_${name.toUpperCase().replaceAll('-', '_')}`] || fallback;
 try {
   const cwd = process.cwd(), dryRun = input('dry-run', 'true');
@@ -23,9 +24,18 @@ try {
     plan = resolveSource({ manifest: { ...unit, manifestSha }, manifestPath, tag, event: 'push', refType: 'tag', refName: tag, sha: sourceSha, cwd });
     plan = { ...plan, status: 'verified', created: false };
   } else {
-    const version = git(cwd, 'describe', '--tags', '--abbrev=0', '--match', `${unit.tag_prefix}[0-9]*`, process.env.GITHUB_SHA).trim().slice(unit.tag_prefix.length);
-    plan = { schema: 1, ...parseSemanticTag(`${unit.tag_prefix}${version}`, unit.tag_prefix), unit: unit.unit, type: unit.type, tag: '', tag_version: '',
-      version, channel: 'qa', automatic: false, source_sha: process.env.GITHUB_SHA, repository: process.env.GITHUB_REPOSITORY, manifest_path: manifestPath, manifest_sha: manifestSha, versioning: 'semantic-release' };
+    let nearest = git(cwd, 'describe', '--tags', '--abbrev=0', '--match', `${unit.tag_prefix}[0-9]*`, sourceSha);
+    if (unit.preview_tag_compatibility === 'timestamp' && /[.]\d+-[a-f0-9]{7}$/.test(nearest)) {
+      const ref = 'refs/tags/' + safeTag(nearest);
+      const sha = git(cwd, 'rev-parse', ref + '^{commit}');
+      const saved = JSON.parse(git(cwd, 'for-each-ref', '--format=%(contents)', ref));
+      if (saved.tag !== nearest || saved.source_sha !== sha || saved.repository !== process.env.GITHUB_REPOSITORY ||
+          saved.unit !== unit.unit || historicalPreviewType(saved, cwd) !== unit.type) throw new Error('Unexpected preview origin');
+      nearest = canonicalPreview(saved, git(cwd, 'log', '-1', '--format=%ct', sha)).tag;
+    }
+    const identity = parseSemanticTag(nearest, unit.tag_prefix);
+    plan = { schema: 1, ...identity, unit: unit.unit, type: unit.type, tag: '', tag_version: '',
+      version: identity.version, channel: 'qa', automatic: false, source_sha: process.env.GITHUB_SHA, repository: process.env.GITHUB_REPOSITORY, manifest_path: manifestPath, manifest_sha: manifestSha, versioning: 'semantic-release' };
   }
   const file = resolve(input('receipt-file', resolve(process.env.RUNNER_TEMP || cwd, 'release-source.json')));
   const receipt = { ...plan, workflow_sha: process.env.GITHUB_WORKFLOW_SHA ?? '', run_id: process.env.GITHUB_RUN_ID ?? '', run_attempt: process.env.GITHUB_RUN_ATTEMPT ?? '' };

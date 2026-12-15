@@ -145,6 +145,18 @@ async function api(path, env, optional = false) {
   if (!response.ok) throw new Error(`Release API failed (${response.status}); refusing to continue`);
   return response.json();
 }
+// Called only when the original run has no signed artifact to restore.
+export async function guardBuild(plan, env, request = api) {
+  if (env.APPLE_SOURCE_MODE === 'channels') {
+    if (env.GITHUB_RUN_ATTEMPT !== '1' ||
+        (plan.branch === 'main' && JSON.parse(env.APPLE_CHANNEL_PLAN).created !== true) ||
+        await request(`releases/tags/${encodeURIComponent(plan.tag)}`, env, true)) {
+      throw new Error('Refuse to rebuild a channel release; recover the original signed packages');
+    }
+  } else if (await request(`git/ref/tags/${encodeURIComponent(plan.tag)}`, env, true)) {
+    throw new Error('Refuse to rebuild an existing tag; recover the original signed packages');
+  }
+}
 export async function main(mode, env = process.env) {
   if (!repository.test(env.GITHUB_REPOSITORY) || !env.GH_TOKEN) throw new Error('Explicit workflow token and repository are required');
   if (mode === 'source') {
@@ -186,7 +198,7 @@ export async function main(mode, env = process.env) {
     if (execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== plan.sourceSha) throw new Error('Checkout differs from tested source');
     if (mode === 'plan') output({ release: plan.release, tag: plan.tag ?? '', version: plan.version ?? '', channel: plan.channel ?? '' }, env);
     else if (mode === 'guard') {
-      if (!channel && await api(`git/ref/tags/${encodeURIComponent(plan.tag)}`, env, true)) throw new Error('Refuse to rebuild an existing tag; recover the original signed packages');
+      await guardBuild(plan, env);
     } else if (mode === 'verify') {
       const paths = verifyPackages(plan, env);
       appendFileSync(env.GITHUB_OUTPUT, `paths<<APPLE_SIGNED_PATHS\n${paths.join('\n')}\nAPPLE_SIGNED_PATHS\n`);

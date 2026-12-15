@@ -1,3 +1,5 @@
+import { historicalPreviewType } from './contract.mjs';
+
 export function previewCompatibilityPlan(plan, timestamp) {
   const match = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-preview\.([1-9][0-9]*)$/.exec(plan.version ?? '');
   if (!match || !/^[1-9][0-9]{0,11}$/.test(timestamp) || !/^[a-f0-9]{40}$/.test(plan.source_sha)
@@ -19,7 +21,7 @@ export function canonicalPreview(plan, timestamp) {
   return canonical;
 }
 
-export async function createTag(plan, { token, apiUrl = 'https://api.github.com', fetchImpl = fetch }) {
+export async function createTag(plan, { token, apiUrl = 'https://api.github.com', fetchImpl = fetch, cwd = process.cwd() }) {
   if (!token) throw new Error('A dedicated RELEASE_TAG_TOKEN is required; no workflow-token fallback');
   const repo = plan.repository;
   const compatibility = plan.kind === 'semantic-release-compatibility';
@@ -40,6 +42,7 @@ export async function createTag(plan, { token, apiUrl = 'https://api.github.com'
     if (ref.object?.type !== 'tag') throw new Error('Existing tag lacks the semantic-release plan');
     const object = await api(`/git/tags/${ref.object.sha}`);
     let saved; try { saved = JSON.parse(object.message); } catch { throw new Error('Existing tag has conflicting release metadata'); }
+    if (compatibility && saved.type === undefined) saved.type = historicalPreviewType(saved, cwd);
     for (const key of ['unit', 'tag', 'version', 'channel', 'source_sha', 'repository', 'manifest_path', 'manifest_sha', 'notes', 'type', 'semantic_tag', 'semantic_version'])
       if (saved[key] !== plan[key]) throw new Error(`Existing tag has conflicting ${key}`);
     if (saved.kind !== (compatibility ? 'semantic-release-compatibility' : 'semantic-release') || object.object?.type !== 'commit' || object.object.sha !== plan.source_sha) throw new Error('Existing tag points to a different source');

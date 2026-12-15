@@ -47,6 +47,16 @@ export function readUnit(cwd, sourceSha, manifestPath) {
   if (!TYPES.includes(unit.type)) throw new Error(`Unsupported release unit type: ${unit.type}`);
   return { unit, manifestSha: digest(bytes) };
 }
+// Only a source-bound historical manifest can supply an omitted asset type.
+export function historicalPreviewType(saved, cwd) {
+  const { unit, manifestSha } = readUnit(cwd, saved.source_sha, saved.manifest_path);
+  if (unit.preview_tag_compatibility !== 'timestamp' || unit.type !== 'assets' ||
+      unit.unit !== saved.unit || manifestSha !== saved.manifest_sha ||
+      saved.kind !== 'semantic-release-compatibility' || saved.channel !== 'timestamp' ||
+      saved.semantic_tag !== unit.tag_prefix + saved.semantic_version ||
+      (saved.type !== undefined && saved.type !== unit.type)) throw new Error('Unexpected historical preview policy');
+  return unit.type;
+}
 export function validatePlan(plan) {
   if (plan.schema !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(plan.unit ?? '')) throw new Error('Invalid release plan');
   fullSha(plan.source_sha);
@@ -100,6 +110,7 @@ export async function verifyRemoteSource(plan, { token, apiUrl, timestampPreview
         saved.semantic_tag !== plan.semantic_tag || saved.semantic_version !== plan.semantic_version)) {
       throw new Error('Remote compatibility projection differs');
     }
+    if (timestampPreview && saved.type === undefined) saved.type = historicalPreviewType(saved, cwd);
     const expectedKind = timestampPreview ? 'semantic-release-compatibility' : 'semantic-release';
     if (plan.flow === 'channels' && (saved.kind !== expectedKind || ['repository', 'unit', 'type', 'manifest_path', 'channel', 'notes'].some(key => saved[key] !== plan[key]))) throw new Error('Remote channel plan differs');
     if (saved.source_sha !== plan.source_sha || saved.tag !== plan.tag || saved.version !== plan.version || saved.manifest_sha !== plan.manifest_sha) throw new Error('Remote release tag plan differs');
