@@ -42,6 +42,10 @@ inputs:
   settings:
     description: JSON of non-secret product settings.
     default: '{}'
+  distribution-repository:
+    description: Channel build guard destination (owner/repo). Defaults to the source repository.
+  distribution-read-token:
+    description: Optional Contents read token for a separate distribution repository. Used only by the build guard.
   token:
     description: Workflow token for source, artifact and publication operations.
     default: ${{ github.token }}
@@ -196,7 +200,7 @@ runs:
         APPLE_STABLE_SIGNING: developer-id
         APPLE_PREVIEW_SIGNING: ${{ inputs.preview-signing }}
       run: node "$APPLE_RELEASE_TOOLS/../release/src/apple-pipeline.mjs" plan
-    - if: inputs.phase == 'plan' && steps.plan.outputs.release == 'true' && steps.saved-plan.outputs.exists != 'true'
+    - if: inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.plan-artifact }}
@@ -236,6 +240,8 @@ runs:
         APPLE_INITIALIZE: ${{ inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true' }}
         APPLE_STABLE_SIGNING: developer-id
         APPLE_PREVIEW_SIGNING: ${{ inputs.preview-signing }}
+        APPLE_DISTRIBUTION_REPOSITORY: ${{ inputs.distribution-repository }}
+        APPLE_DISTRIBUTION_TOKEN: ${{ inputs.distribution-read-token }}
       run: node "$APPLE_RELEASE_TOOLS/../release/src/apple-pipeline.mjs" guard
     - if: inputs.phase == 'build' && steps.saved.outputs.exists != 'true'
       uses: ./.github/actions/apple-macos-release

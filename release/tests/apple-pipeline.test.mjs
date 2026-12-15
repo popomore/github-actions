@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -170,4 +170,32 @@ test('only an unpublished first channel build can proceed without signed package
     await assert.rejects(guardBuild(plan, { ...initial, GITHUB_RUN_ATTEMPT: '2' }, async () => null), /recover/);
   }
   await assert.rejects(guardBuild({ branch: 'main' }, { ...initial, APPLE_CHANNEL_PLAN: '{"created":false}' }, async () => null), /recover/);
+});
+
+test('retain a validated no-release plan and restore it before calling the adapter again', () => {
+  const decision = { ...preview, release: false };
+  assert.deepEqual(validatePlan(JSON.parse(JSON.stringify(decision)), env), decision);
+  const action = readFileSync(new URL('../../apple-macos-release/action.yml', import.meta.url), 'utf8');
+  assert.match(action, /if: inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true'\n      uses: actions\/upload-artifact@/);
+  assert.match(action, /steps.saved-plan.outputs.exists != 'true'\n      uses: .\/.github\/actions\/apple-macos-release/);
+});
+
+test('channel guard checks distribution access and publication without changing source identity', async () => {
+  const { guardBuild } = await import('../src/apple-pipeline.mjs');
+  const initial = { ...env, APPLE_SOURCE_MODE: 'channels', GITHUB_RUN_ATTEMPT: '1', GH_TOKEN: 'source',
+    APPLE_DISTRIBUTION_REPOSITORY: 'fixture/downloads', APPLE_DISTRIBUTION_TOKEN: 'read',
+    APPLE_CHANNEL_PLAN: '{"created":true}' };
+  const calls = [];
+  await assert.rejects(guardBuild(preview, initial, async (path, target, optional) => {
+    calls.push([path, target.GITHUB_REPOSITORY, target.GH_TOKEN, Boolean(optional)]);
+    return optional ? { id: 42 } : [];
+  }), /recover/);
+  assert.deepEqual(calls, [['releases?per_page=1', 'fixture/downloads', 'read', false],
+    ['releases/tags/' + preview.tag, 'fixture/downloads', 'read', true]]);
+  assert.equal(initial.GITHUB_REPOSITORY, 'fixture/app');
+  assert.equal(initial.GH_TOKEN, 'source');
+  await assert.rejects(guardBuild(preview, initial, async () => { throw new Error('forbidden'); }), /forbidden/);
+  for (const invalid of ['../repo', 'fixture/..', 'fixture/app?other', 'owner/project/path']) {
+    await assert.rejects(guardBuild(preview, { ...initial, APPLE_DISTRIBUTION_REPOSITORY: invalid }, async () => null), /distribution/);
+  }
 });

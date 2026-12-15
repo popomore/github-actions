@@ -149,8 +149,20 @@ async function api(path, env, optional = false) {
 export async function guardBuild(plan, env, request = api) {
   if (env.APPLE_SOURCE_MODE === 'channels') {
     if (env.GITHUB_RUN_ATTEMPT !== '1' ||
-        (plan.branch === 'main' && JSON.parse(env.APPLE_CHANNEL_PLAN).created !== true) ||
-        await request(`releases/tags/${encodeURIComponent(plan.tag)}`, env, true)) {
+        (plan.branch === 'main' && JSON.parse(env.APPLE_CHANNEL_PLAN).created !== true)) {
+      throw new Error('Refuse to rebuild a channel release; recover the original signed packages');
+    }
+    const destination = env.APPLE_DISTRIBUTION_REPOSITORY;
+    let target = env;
+    if (destination && destination !== env.GITHUB_REPOSITORY) {
+      if (!repository.test(destination) || destination.split('/').some(part => /^\.{1,2}$/.test(part))) {
+        throw new Error('Invalid Apple distribution repository');
+      }
+      target = { ...env, GITHUB_REPOSITORY: destination, GH_TOKEN: env.APPLE_DISTRIBUTION_TOKEN || env.GH_TOKEN };
+      // A private destination without read access can also return 404 for the tag.
+      await request('releases?per_page=1', target);
+    }
+    if (await request(`releases/tags/${encodeURIComponent(plan.tag)}`, target, true)) {
       throw new Error('Refuse to rebuild a channel release; recover the original signed packages');
     }
   } else if (await request(`git/ref/tags/${encodeURIComponent(plan.tag)}`, env, true)) {

@@ -153,6 +153,8 @@ All phases use the same immutable Action SHA and matching configuration.
 | `preview-signing` | `ad-hoc` (default) or `developer-id`. Stable is always Developer ID. |
 | `credentials` | Explicit JSON credentials for the current build or publish adapter. |
 | `settings` | Non-secret product settings JSON. |
+| `distribution-repository` | For channel builds, set this to the same owner/repo used by the publish adapter when it differs from the source. The guard checks read access and rejects an existing release before signing. |
+| `distribution-read-token` | Optional Contents read credential for the cross-repository build guard. Defaults to the workflow token. Keep publication credentials in the publish job. |
 | `token` | Workflow token for source/artifact access and publication; defaults to `github.token`. |
 | `install-engine` | Install this repository's pinned semantic engine for a planner adapter; default false. |
 | `registry-url` | Tool/dependency registry, default `https://registry.npmjs.org/`. |
