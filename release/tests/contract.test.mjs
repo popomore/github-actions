@@ -260,3 +260,42 @@ test('image preflight enforces caller scope against source without starting a bu
       RELEASE_IMAGE_SCOPE: 'registry-only' } })).target.gitops_enabled, false);
   }
 });
+
+test('preflight of an authorized tag push only reads source even with live-mode inputs', async t => {
+  const { deliver } = await import('../src/delivery/action.mjs');
+  const { cwd, commit, plan, tag, git } = fixture(t);
+  const file = resolve(cwd, '.release/app.json');
+  const image = 'registry.example/app';
+  const scope = { schema: 1, repository: 'fixture/deploy', branch: 'main', directory: 'deploy/cluster/' };
+  const gitops = { repository: scope.repository, branch: scope.branch, image,
+    paths: [{ path: 'deploy/cluster/app.yaml', occurrences: 1 }] };
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file)), type: 'image',
+    flow: 'channels', prerelease: 'preview', auto_on_release: true,
+    delivery: { stable: { image, context: 'app', gitops, prepare: 'must-not-run' } } }));
+  const sha = commit('feat(app): release a scoped image');
+  const original = await plan();
+  await tag(original);
+  git('update-ref', 'refs/remotes/origin/release', sha);
+  const ref = 'refs/tags/' + original.tag;
+  const message = git('for-each-ref', '--format=%(contents)', ref);
+  const tagSha = git('rev-parse', ref);
+  const reads = [];
+  const args = { type: 'image', cwd, dryRun: false, token: 'fixture', gitopsToken: 'fixture-promotion',
+    plan: { ...original, tag_object_sha: tagSha },
+    env: { GITHUB_SHA: sha, GITHUB_EVENT_NAME: 'push', GITHUB_REF: ref, GITHUB_REPOSITORY: original.repository,
+      RELEASE_IMAGE_PREFLIGHT: 'true', RELEASE_IMAGE_SCOPE: JSON.stringify(scope) },
+    fetchImpl: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      assert.match(url, /\/repos\/fixture\/app\/git\//);
+      reads.push(url);
+      return Response.json(url.includes('/git/ref/') ? { object: { type: 'tag', sha: tagSha } }
+        : { object: { type: 'commit', sha }, message });
+    },
+    publishers: { image() { assert.fail('unexpected build'); }, gitops() { assert.fail('unexpected write'); } } };
+  const receipt = await deliver(args);
+  assert.equal(receipt.status, 'verified');
+  assert.deepEqual(receipt.stages, []);
+  assert.equal(receipt.target.preflight_only, true);
+  assert.ok(reads.some(url => url.endsWith('/git/tags/' + tagSha)));
+  await assert.rejects(deliver({ ...args, plan: { ...args.plan, tag_object_sha: 'a'.repeat(40) } }), /tag object moved/);
+});
