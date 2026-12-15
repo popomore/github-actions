@@ -75,3 +75,11 @@ verified title, and checks the resulting commit. Inspect ambiguous failures
 manually before any retry. Local locking cannot serialize different runners.
 The API cannot atomically pin the base or review state. This client does not
 enforce server-side branch protection or verify CODEOWNERS.
+
+### Package archives
+
+A channel-based npm or Python unit may declare `assets_delivery.stable` or
+`assets_delivery.preview` to attach the same build to a GitHub Release.
+Pass the original package plan and exact built files to `release-assets`.
+The package adapter still owns registry validation and publication. Uploading
+archives alone does not establish registry availability.

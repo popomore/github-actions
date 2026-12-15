@@ -170,3 +170,31 @@ test('a declared companion image shares the assets plan and cannot change its id
   assert.deepEqual(result.target, { version: original.version, sourceSha: sha, push: false });
   await assert.rejects(deliver({ cwd, plan: { ...original, type: 'image' }, type: 'image', env: { GITHUB_SHA: sha } }), /Adapter type/);
 });
+
+for (const type of ['npm', 'python']) {
+  test(`source-declared ${type} assets keep the package plan and channel`, async t => {
+    const { deliver } = await import('../src/delivery/action.mjs');
+    const { cwd, commit, plan } = fixture(t);
+    const path = resolve(cwd, '.release/app.json');
+    const unit = JSON.parse(readFileSync(path));
+    Object.assign(unit, { type, flow: 'channels', prerelease: 'preview', assets_delivery: {
+      stable: { files: ['app/file'] }
+    } });
+    writeFileSync(path, JSON.stringify(unit));
+    const sha = commit('feat(app): attach distribution archives');
+    const original = await plan();
+    const args = { cwd, plan: original, type: 'assets', env: { GITHUB_SHA: sha } };
+    const result = await deliver(args);
+    assert.equal(result.type, type);
+    assert.equal(result.source_sha, sha);
+    assert.equal(result.version, original.version);
+    assert.equal(result.artifacts.length, 1);
+    await assert.rejects(deliver({ ...args, plan: { ...original, type: 'assets' } }), /Adapter type/);
+    await assert.rejects(deliver({ ...args, plan: { ...original, type: undefined } }), /original plan type/);
+    await assert.rejects(deliver({ ...args, plan: { ...original, channel: 'prerelease' } }), /delivery policy/);
+    delete unit.assets_delivery;
+    writeFileSync(path, JSON.stringify(unit));
+    const next = commit('fix(app): remove the companion');
+    await assert.rejects(deliver({ ...args, plan: await plan(), env: { GITHUB_SHA: next } }), /Adapter type/);
+  });
+}

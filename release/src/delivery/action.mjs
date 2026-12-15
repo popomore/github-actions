@@ -60,7 +60,11 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   if (plan.type && unit.type !== plan.type) throw new Error('Adapter type differs from the release plan');
   if (unit.unit !== plan.unit || manifestSha !== plan.manifest_sha) throw new Error('Release plan differs from its source unit');
   // Additional typed outputs must be declared by the same immutable unit.
-  const companion = unit.flow === 'channels' && unit.type === 'assets' && type === 'image' && unit.image_delivery;
+  const companion = unit.flow === 'channels' && (
+    (unit.type === 'assets' && type === 'image' && unit.image_delivery) ||
+    (['npm', 'python'].includes(unit.type) && type === 'assets' && unit.assets_delivery)
+  );
+  if (companion && plan.type !== unit.type) throw new Error('Companion delivery requires the original plan type');
   if (type !== unit.type && !companion) throw new Error('Adapter type differs from the release plan');
   const policy = deliveryPolicy(companion ? { type, delivery: companion } : unit, plan);
   if (checkExisting) {
