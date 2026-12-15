@@ -49,6 +49,20 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
       || !Array.isArray(result.checks) || !result.checks.length || result.checks.some(row => typeof row.name !== 'string' || !row.name || row.passed !== true))) throw new Error('Runtime verification requires an observed revision and passing business checks');
   return result;
 }
+export async function deliverImage(options, archive, publish = releaseImage) {
+  if (archive === undefined) return publish(options);
+  if (typeof archive !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar$/.test(archive) ||
+      (options.platforms ?? '').includes(',')) throw new Error('A portable image needs one platform and a local Docker tar filename');
+  if (lstatSync(archive, { throwIfNoEntry: false })) throw new Error('Refusing to replace an existing portable archive');
+  const built = await publish({ ...options, push: false, output: archive });
+  if (built.archive_format !== 'docker' || built.archive !== archive || !/^[a-f0-9]{64}$/.test(built.archive_sha256 ?? '')) {
+    throw new Error('Missing portable Docker archive evidence');
+  }
+  if (!options.push) return built;
+  // The existing importer verifies the digest, source label and tag before pushing.
+  return publish({ ...options, output: archive, loadArchive: archive, archiveSha256: built.archive_sha256 });
+}
+
 export async function deliver({ type, plan: inputPlan, planFile, files: selectedFiles, repository: repositoryOverride, notes: noteOverride, draftOnly = false, checkExisting = false, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
   if (!['assets', 'npm', 'python', 'image', 'cloudflare-worker'].includes(type)) throw new Error('Unsupported delivery type');
   // The plan is the identity resolved by the release-source step (or its receipt
@@ -62,7 +76,7 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   // Additional typed outputs must be declared by the same immutable unit.
   const companion = unit.flow === 'channels' && (
     (unit.type === 'assets' && type === 'image' && unit.image_delivery) ||
-    (['npm', 'python'].includes(unit.type) && type === 'assets' && unit.assets_delivery)
+    (['npm', 'python', 'image'].includes(unit.type) && type === 'assets' && unit.assets_delivery)
   );
   if (companion && plan.type !== unit.type) throw new Error('Companion delivery requires the original plan type');
   if (type !== unit.type && !companion) throw new Error('Adapter type differs from the release plan');
@@ -131,7 +145,7 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
       inside(cwd, policy.context); if (policy.dockerfile) inside(cwd, policy.dockerfile);
       // Version projections are substitutions, never another version calculator.
       const buildArgs = (policy.build_args ?? []).map(arg => arg.replaceAll('{version}', plan.version).replaceAll('{source_sha}', plan.source_sha));
-      value.target = await (publishers.image ?? releaseImage)({ image: policy.image, context: policy.context, dockerfile: policy.dockerfile, platforms: policy.platforms, buildArgs, version: plan.version, sourceSha: plan.source_sha, push: !dryRun, output: policy.output ?? resolve(env.RUNNER_TEMP || cwd, `${plan.unit}.image.tar`) });
+      value.target = await deliverImage({ image: policy.image, context: policy.context, dockerfile: policy.dockerfile, platforms: policy.platforms, buildArgs, version: plan.version, sourceSha: plan.source_sha, push: !dryRun, output: policy.output ?? resolve(env.RUNNER_TEMP || cwd, `${plan.unit}.image.tar`) }, policy.portable_archive, publishers.image);
       published = !dryRun;
       if (imagePolicy) {
         value.target.gitops = await (publishers.gitops ?? updateImageGitops)({ policy: imagePolicy, plan, target: value.target, dryRun, api: !dryRun && imagePolicy.enabled ? githubGitopsApi(gitopsToken, { refUpdates: true }) : undefined });

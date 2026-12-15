@@ -171,7 +171,7 @@ test('a declared companion image shares the assets plan and cannot change its id
   await assert.rejects(deliver({ cwd, plan: { ...original, type: 'image' }, type: 'image', env: { GITHUB_SHA: sha } }), /Adapter type/);
 });
 
-for (const type of ['npm', 'python']) {
+for (const type of ['npm', 'python', 'image']) {
   test(`source-declared ${type} assets keep the package plan and channel`, async t => {
     const { deliver } = await import('../src/delivery/action.mjs');
     const { cwd, commit, plan } = fixture(t);
@@ -198,3 +198,26 @@ for (const type of ['npm', 'python']) {
     await assert.rejects(deliver({ ...args, plan: await plan(), env: { GITHUB_SHA: next } }), /Adapter type/);
   });
 }
+
+test('portable image uploads consume the exact local build and fail closed on missing evidence', async () => {
+  const { deliverImage } = await import('../src/delivery/action.mjs');
+  const archive = 'fixture-runner.tar';
+  const options = { image: 'registry.example/app', version: '1.2.3', sourceSha: 'a'.repeat(40), push: true };
+  const calls = [];
+  const publish = args => {
+    calls.push(args);
+    return { archive: args.output, archive_format: 'docker', archive_sha256: 'b'.repeat(64) };
+  };
+  await deliverImage(options, archive, publish);
+  assert.deepEqual(calls, [{ ...options, push: false, output: archive },
+    { ...options, output: archive, loadArchive: archive, archiveSha256: 'b'.repeat(64) }]);
+  calls.length = 0;
+  await deliverImage({ ...options, push: false }, archive, publish);
+  assert.deepEqual(calls, [{ ...options, push: false, output: archive }]);
+  for (const name of ['../outside.tar', '/tmp/image.tar', 'image.zip', '']) {
+    await assert.rejects(deliverImage(options, name, publish), /one platform/);
+  }
+  await assert.rejects(deliverImage({ ...options, platforms: 'linux/arm64,linux/amd64' }, archive, publish), /one platform/);
+  await assert.rejects(deliverImage(options, archive, () => ({})), /evidence/);
+  assert.equal(calls.length, 1);
+});
