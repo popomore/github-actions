@@ -25,6 +25,22 @@ Recover the initial plan and signed files from artifacts of the same run.
 Pass the original input bytes again. A changed digest fails closed.
 Preview-only profiles reject stable tags. Stable signing is Developer ID.
 
+### Installed preview clients
+
+For an assets unit whose installed updater requires timestamp tags, set
+`preview_tag_compatibility` to `timestamp` alongside `prerelease: preview`.
+The planner still decides one semantic preview. Its public tag and artifact
+version use the commit timestamp and short source hash. The outer Action
+output remains `channel=preview`. The original JSON records `channel=timestamp`,
+`semantic_tag` and `semantic_version`. Pass the full JSON unchanged to each
+macOS phase. Verification checks the source timestamp, version, manifest,
+remote annotation and original digest.
+
+Historical compatibility annotations can supply preview history even when
+they predate the type field. The planner reads their original assets manifest
+and reconstructs semantic references only in its disposable mirror. Conflicting
+references stop planning. Stable delivery always uses a canonical semantic tag.
+
 ## Compatibility workflow
 
 This example admits a successful push run of `ci.yml` and uses separate jobs

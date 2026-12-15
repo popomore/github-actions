@@ -23,6 +23,8 @@ export function validateUnit(unit) {
   if (unit.flow === 'channels' && (unit.branch !== 'main' || unit.prerelease !== 'preview'
       || (unit.auto_on_release !== undefined && typeof unit.auto_on_release !== 'boolean'))) throw new Error('Invalid channel policy');
   if (unit.prerelease !== undefined && unit.prerelease !== 'preview') throw new Error('Only the preview prerelease channel is supported');
+  if (unit.preview_tag_compatibility !== undefined && (unit.preview_tag_compatibility !== 'timestamp' ||
+      unit.prerelease !== 'preview' || unit.type !== 'assets')) throw new Error('Timestamp previews require an assets unit with previews');
   if (unit.paths !== undefined && (!Array.isArray(unit.paths) || !unit.paths.length)) throw new Error('Release paths must be a nonempty list');
   if (unit.ignore !== undefined && !Array.isArray(unit.ignore)) throw new Error('Release ignore must be a list');
   (unit.paths ?? ['**']).forEach(pathPattern); (unit.ignore ?? []).forEach(pathPattern);

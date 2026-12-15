@@ -137,3 +137,23 @@ test('stable delivery honors preview-only policy and requires the exact stable t
   assert.equal(result.channel, 'stable');
   assert.throws(() => projectChannel(raw, { ...stable, GITHUB_REF: 'refs/heads/release' }, unit));
 });
+
+test('timestamp channel delivery requires an exact declared projection of the source commit', async () => {
+  const { previewCompatibilityPlan } = await import('../src/tags.mjs');
+  const timestamp = '1793840000';
+  const projected = previewCompatibilityPlan(previewIdentity, timestamp);
+  const raw = JSON.stringify(projected);
+  const policy = { ...unit, preview_tag_compatibility: 'timestamp' };
+  const record = projectChannel(raw, channelEnv, policy, timestamp);
+  assert.deepEqual(validatePlan(record, channelEnv).semantic, projected);
+  assert.equal(record.channel, 'timestamp');
+  assert.equal(record.signingMode, 'developer-id');
+  assert.throws(() => projectChannel(raw, channelEnv, unit, timestamp), /format/);
+  assert.throws(() => projectChannel(JSON.stringify(previewIdentity), channelEnv, policy), /format/);
+  assert.throws(() => projectChannel(raw, channelEnv, policy, '1793840001'), /projection/);
+  assert.throws(() => projectChannel(raw, { ...channelEnv, GITHUB_REF: 'refs/tags/' + projected.tag }, policy, timestamp));
+  for (const patch of [{ semantic_tag: 'other-v1.2.3-preview.4' }, { semantic_version: '1.2.3-preview.5' },
+    { tag: projected.tag + '0' }, { kind: 'semantic-release' }]) {
+    assert.throws(() => projectChannel(JSON.stringify({ ...projected, ...patch }), channelEnv, policy, timestamp));
+  }
+});

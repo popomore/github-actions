@@ -2,7 +2,7 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { planUnit } from './planner.mjs';
 import { readReleaseUnits, releaseRoute, git } from './unit.mjs';
-import { createTag, verifyBranchTip } from './tags.mjs';
+import { createTag, verifyBranchTip, previewCompatibilityPlan } from './tags.mjs';
 const input = (name, fallback = '') => process.env[`RELEASE_${name.toUpperCase().replaceAll('-', '_')}`] || fallback;
 try {
   const cwd = process.cwd(), sourceSha = process.env.GITHUB_SHA, dryRun = input('dry-run', 'true');
@@ -27,7 +27,9 @@ try {
     if (dryRun === 'false' && process.env.GITHUB_REF_NAME !== route.branch) throw new Error('Tag writes require the declared release branch');
     if (dryRun === 'false') git(cwd, 'merge-base', '--is-ancestor', sourceSha, `refs/remotes/origin/${route.branch}`);
     else if (process.env.GITHUB_EVENT_NAME === 'pull_request') git(cwd, 'merge-base', '--is-ancestor', `refs/remotes/origin/${route.branch}`, sourceSha);
-    results.push(await planUnit({ cwd, manifestPath: path, sourceSha, repository: process.env.GITHUB_REPOSITORY, preview: route.preview && (automatic || unit.flow === 'channels') }));
+    const planned = await planUnit({ cwd, manifestPath: path, sourceSha, repository: process.env.GITHUB_REPOSITORY, preview: route.preview && (automatic || unit.flow === 'channels') });
+    results.push(planned.tag && planned.channel === 'prerelease' && unit.preview_tag_compatibility === 'timestamp'
+      ? previewCompatibilityPlan(planned, git(cwd, 'log', '-1', '--format=%ct', sourceSha)) : planned);
   }
   if (dryRun === 'false' && results.some(plan => plan.tag)) {
     const tokens = results.map((plan, i) => selected[i].unit.flow === 'channels' && routes[i].preview ? input('token') : input('tag-token'));
@@ -48,7 +50,7 @@ try {
   // Keep untrusted commit text on one output line, even for raw CR/LF.
   const outputJSON = value => JSON.stringify(value).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
   if (process.env.GITHUB_OUTPUT) for (const [name, value] of Object.entries({
-    release: String(Boolean(active.length)), channel: singlePlan?.channel === 'prerelease' ? 'preview' : singlePlan?.channel ?? '',
+    release: String(Boolean(active.length)), channel: ['prerelease', 'timestamp'].includes(singlePlan?.channel) ? 'preview' : singlePlan?.channel ?? '',
     'unit-type': singlePlan?.type ?? '', plan: singlePlan ? outputJSON(singlePlan) : '', plans: outputJSON(active),
     tag: active.length === 1 ? active[0].tag : '', version: active.length === 1 ? active[0].version : '', tags: JSON.stringify(active.map(plan => plan.tag)), status, created: String(active.some(plan => plan.created)), 'source-sha': sourceSha, receipt: file })) appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
   console.log(JSON.stringify({ status, tags: active.map(plan => plan.tag), receipt: file }));

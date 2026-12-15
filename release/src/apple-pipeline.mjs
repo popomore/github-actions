@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, appendFileSync, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canonicalPreview } from './tags.mjs';
 import { verifyArtifactReceipt } from './apple.mjs';
 
 import { digest, git, readUnit, parseSemanticTag, verifyCheckout, verifyRemoteSource, inside } from './contract.mjs';
@@ -40,16 +41,21 @@ function signingPolicy(plan, env) {
 }
 // Channel delivery consumes the exact planner output. The platform projection
 // can identify a signed build but never allocates a new version or writes tags.
-export function projectChannel(raw, env, unit) {
+export function projectChannel(raw, env, unit, commitTime) {
   const plan = JSON.parse(raw);
-  const preview = plan.channel === 'prerelease';
-  const identity = parseSemanticTag(plan.tag, unit.tag_prefix);
+  const timestamp = plan.channel === 'timestamp';
+  const preview = timestamp || plan.channel === 'prerelease';
+  if (preview && timestamp !== (unit.preview_tag_compatibility === 'timestamp')) {
+    throw new Error('Preview format differs from the source manifest');
+  }
+  const semantic = timestamp ? canonicalPreview(plan, commitTime) : plan;
+  const identity = parseSemanticTag(semantic.tag, unit.tag_prefix);
   const branch = preview ? 'main' : 'release';
   if (!['preview-only', 'preview-stable', 'maintenance'].includes(env.APPLE_PROFILE)
       || env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== (preview ? 'refs/heads/main' : 'refs/tags/' + plan.tag)
       || env.GITHUB_SHA !== plan.source_sha || plan.repository !== env.GITHUB_REPOSITORY
       || unit.flow !== 'channels' || unit.type !== 'assets' || unit.unit !== plan.unit || plan.type !== unit.type
-      || !sha.test(plan.tag_object_sha) || identity.channel !== plan.channel || identity.version !== plan.version
+      || !sha.test(plan.tag_object_sha) || identity.channel !== semantic.channel || identity.version !== semantic.version
       || (preview && !unit.auto_on_main) || !allowedBranch(branch, env.APPLE_PROFILE)
       || (env.APPLE_PLAN_DIGEST && env.APPLE_PLAN_DIGEST !== digest(raw))) {
     throw new Error('Unexpected Apple channel identity');
@@ -58,7 +64,7 @@ export function projectChannel(raw, env, unit) {
   if (!['developer-id', 'ad-hoc'].includes(signingMode)) throw new Error('Unsupported signing policy');
   return { schema: 1, release: true, branch, repository: plan.repository, sourceSha: plan.source_sha,
     runId: env.GITHUB_RUN_ID, ciRunId: '', version: plan.version, tag: plan.tag, notes: plan.notes,
-    channel: preview ? 'preview' : 'stable', signingMode, planSha256: digest(raw), semantic: plan };
+    channel: timestamp ? 'timestamp' : preview ? 'preview' : 'stable', signingMode, planSha256: digest(raw), semantic: plan };
 }
 
 async function verifyChannel(env) {
@@ -70,9 +76,10 @@ async function verifyChannel(env) {
   verifyCheckout(plan, cwd, env);
   const { unit, manifestSha } = readUnit(cwd, plan.source_sha, plan.manifest_path);
   if (manifestSha !== plan.manifest_sha) throw new Error('Apple manifest changed');
-  const projection = projectChannel(raw, env, unit);
+  const commitTime = plan.channel === 'timestamp' ? git(cwd, 'log', '-1', '--format=%ct', plan.source_sha) : undefined;
+  const projection = projectChannel(raw, env, unit, commitTime);
   if (projection.branch === 'release') git(cwd, 'merge-base', '--is-ancestor', plan.source_sha, 'refs/remotes/origin/release');
-  await verifyRemoteSource({ ...plan, flow: 'channels' }, { token: env.GH_TOKEN, apiUrl: env.GITHUB_API_URL, cwd });
+  await verifyRemoteSource({ ...plan, flow: 'channels' }, { token: env.GH_TOKEN, apiUrl: env.GITHUB_API_URL, cwd, timestampPreview: projection.channel === 'timestamp' });
   return projection;
 }
 

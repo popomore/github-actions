@@ -86,7 +86,7 @@ export function verifyCheckout(plan, root = process.cwd(), env = process.env, { 
   if (plan.manifest_path && digest(readFileSync(inside(root, plan.manifest_path))) !== plan.manifest_sha) throw new Error('Workspace manifest differs from release source');
   return plan;
 }
-export async function verifyRemoteSource(plan, { token, apiUrl, fetchImpl = fetch, cwd = process.cwd() } = {}) {
+export async function verifyRemoteSource(plan, { token, apiUrl, timestampPreview = false, fetchImpl = fetch, cwd = process.cwd() } = {}) {
   if (!plan.tag) return;
   const api = new GitHub({ token, repository: plan.repository, apiUrl, fetchImpl });
   let object = (await api.request('GET', api.repo(`/git/ref/tags/${encodeURIComponent(plan.tag)}`))).object;
@@ -96,7 +96,12 @@ export async function verifyRemoteSource(plan, { token, apiUrl, fetchImpl = fetc
   // Re-read the plan from the remote tag so a local checkout cannot vouch for itself.
   if (plan.tag_object_sha) {
     const saved = JSON.parse((await api.request('GET', api.repo(`/git/tags/${plan.tag_object_sha}`))).message);
-    if (plan.flow === 'channels' && (saved.kind !== 'semantic-release' || ['repository', 'unit', 'type', 'manifest_path', 'channel', 'notes'].some(key => saved[key] !== plan[key]))) throw new Error('Remote channel plan differs');
+    if (timestampPreview && (plan.channel !== 'timestamp' || plan.kind !== 'semantic-release-compatibility' ||
+        saved.semantic_tag !== plan.semantic_tag || saved.semantic_version !== plan.semantic_version)) {
+      throw new Error('Remote compatibility projection differs');
+    }
+    const expectedKind = timestampPreview ? 'semantic-release-compatibility' : 'semantic-release';
+    if (plan.flow === 'channels' && (saved.kind !== expectedKind || ['repository', 'unit', 'type', 'manifest_path', 'channel', 'notes'].some(key => saved[key] !== plan[key]))) throw new Error('Remote channel plan differs');
     if (saved.source_sha !== plan.source_sha || saved.tag !== plan.tag || saved.version !== plan.version || saved.manifest_sha !== plan.manifest_sha) throw new Error('Remote release tag plan differs');
   }
   void cwd;
