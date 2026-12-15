@@ -5,7 +5,8 @@ import { parseSemanticTag, validatePlan, verifyCheckout, verifyRemoteSource, rea
 import { artifacts, command, inside } from './files.mjs';
 import { publishAssets, inspectRelease } from './assets.mjs';
 import { formatError } from './github.mjs';
-import { publishNpm, publishPython, releaseImage, releaseWorker, workerArgs } from './adapters.mjs';
+import { publishNpm, publishPython, imageArgs, releaseImage, releaseWorker, workerArgs } from './adapters.mjs';
+import { checkImageScope } from './image-scope.mjs';
 import { imageGitopsPolicy, updateImageGitops } from './image-gitops.mjs';
 import { githubGitopsApi } from './gitops-api.mjs';
 
@@ -26,11 +27,14 @@ export function deliveryPolicy(unit, plan) {
   if (unit.type === 'npm' && (policy.dist_tag === 'latest' && channel === 'preview' || !policy.dist_tag)) throw new Error('Preview cannot update the npm latest channel');
   return policy;
 }
-export async function deliverImage(options, archive, publish = releaseImage) {
-  if (archive === undefined) return publish(options);
+function checkPortableArchive(options, archive) {
   if (typeof archive !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar$/.test(archive) ||
       (options.platforms ?? '').includes(',')) throw new Error('A portable image needs one platform and a local Docker tar filename');
   if (lstatSync(archive, { throwIfNoEntry: false })) throw new Error('Refusing to replace an existing portable archive');
+}
+export async function deliverImage(options, archive, publish = releaseImage) {
+  if (archive === undefined) return publish(options);
+  checkPortableArchive(options, archive);
   const built = await publish({ ...options, push: false, output: archive });
   if (built.archive_format !== 'docker' || built.archive !== archive || !/^[a-f0-9]{64}$/.test(built.archive_sha256 ?? '')) {
     throw new Error('Missing portable Docker archive evidence');
@@ -94,6 +98,9 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
   const workers = type === 'cloudflare-worker' ? workerTargets(policy).map(row => ({ ...row, directory: inside(cwd, row.directory), root: cwd, config: row.config ?? '', dryRun })) : [];
   workers.forEach(workerArgs);
   const imagePolicy = type === 'image' ? imageGitopsPolicy(policy.gitops, plan, policy.image, { allowCompanion: Boolean(companion) }) : null;
+  const imagePreflight = type === 'image' ? env.RELEASE_IMAGE_PREFLIGHT ?? 'false' : 'false';
+  if (!['true', 'false'].includes(imagePreflight)) throw new Error('preflight-only must be boolean');
+  if (type === 'image') checkImageScope(env.RELEASE_IMAGE_SCOPE, imagePolicy);
   if (!dryRun && imagePolicy?.enabled && !gitopsToken) throw new Error('Image GitOps requires its explicit token before publication');
   const file = resolve(receiptFile || resolve(env.RUNNER_TEMP || cwd, `release-${type}-${plan.unit}-${plan.source_sha}-${digest(plan.tag).slice(0, 16)}.json`)), targetFile = file + '.target.json';
   const value = { ...plan, artifact_version: artifactVersion(plan), status: 'verified', artifacts: [], target: {}, stages: [], dry_run: dryRun,
@@ -122,6 +129,18 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
       }
       if (env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== ref) throw new Error('Delivery requires the original tag push event');
       await verifyRemoteSource({ ...plan, flow: unit.flow }, { token: sourceToken, apiUrl: env.GITHUB_API_URL, fetchImpl, cwd });
+    }
+    if (imagePreflight === 'true') {
+      inside(cwd, policy.context);
+      if (policy.dockerfile) inside(cwd, policy.dockerfile);
+      const options = { image: policy.image, context: policy.context, dockerfile: policy.dockerfile,
+        platforms: policy.platforms, version: plan.version, sourceSha: plan.source_sha,
+        buildArgs: policy.build_args, push: !dryRun, output: policy.output ?? 'preflight.tar' };
+      imageArgs(options);
+      if (policy.portable_archive !== undefined) checkPortableArchive(options, policy.portable_archive);
+      value.target = { preflight_only: true, image: policy.image, gitops_enabled: Boolean(imagePolicy?.enabled) };
+      writeReceipt(value, file, env);
+      return value;
     }
     // Preparation belongs to the same product delivery (resources, migrations,
     // bindings, domains). Read-only validation never executes these hooks.

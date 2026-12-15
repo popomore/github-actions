@@ -221,3 +221,42 @@ test('portable image uploads consume the exact local build and fail closed on mi
   await assert.rejects(deliverImage(options, archive, () => ({})), /evidence/);
   assert.equal(calls.length, 1);
 });
+
+test('image preflight enforces caller scope against source without starting a build', async t => {
+  const { deliver } = await import('../src/delivery/action.mjs');
+  const { cwd, commit, plan } = fixture(t);
+  const path = resolve(cwd, '.release/app.json');
+  const image = 'registry.example/app';
+  const required = { schema: 1, repository: 'fixture/deploy', branch: 'main', directory: 'deploy/cluster/' };
+  const gitops = { repository: required.repository, branch: 'main', image, channels: ['stable'],
+    paths: [{ path: 'deploy/cluster/app.yaml', occurrences: 1 }] };
+  const unit = { ...JSON.parse(readFileSync(path)), type: 'image', flow: 'channels', prerelease: 'preview',
+    delivery: { stable: { image, context: 'app', gitops, prepare: 'should-not-run' } } };
+  writeFileSync(path, JSON.stringify(unit));
+  const sha = commit('feat(app): deploy an image');
+  const original = await plan();
+  const env = { GITHUB_SHA: sha, RELEASE_IMAGE_PREFLIGHT: 'true', RELEASE_IMAGE_SCOPE: JSON.stringify(required) };
+  const args = { type: 'image', cwd, env, plan: original, publishers: {
+    image() { assert.fail('unexpected Docker call'); }, gitops() { assert.fail('unexpected GitOps call'); }
+  } };
+  const result = await deliver(args);
+  assert.deepEqual(result.target, { preflight_only: true, image, gitops_enabled: true });
+  assert.equal(result.status, 'verified');
+  assert.deepEqual(result.stages, []);
+  await assert.rejects(deliver({ ...args, dryRun: false }), /explicit token/);
+  await assert.rejects(deliver({ ...args, env: { ...env, RELEASE_IMAGE_PREFLIGHT: 'yes' } }), /must be boolean/);
+  for (const patch of [{ branch: 'other' }, { repository: 'other/repo' }, { directory: 'deploy/clu/' },
+    { directory: 'deploy/cluster/../' }, { schema: 2 }, { unknown: true }]) {
+    await assert.rejects(deliver({ ...args, env: { ...env, RELEASE_IMAGE_SCOPE: JSON.stringify({ ...required, ...patch }) } }), /scope/);
+  }
+  await assert.rejects(deliver({ ...args, env: { ...env, RELEASE_IMAGE_SCOPE: 'registry-only' } }), /Registry-only/);
+  for (const policy of [{ ...gitops, channels: ['prerelease'] }, undefined]) {
+    unit.delivery.stable.gitops = policy;
+    writeFileSync(path, JSON.stringify(unit));
+    const source = commit('fix(app): adjust image promotion');
+    const changed = { ...args, plan: await plan(), env: { ...env, GITHUB_SHA: source } };
+    await assert.rejects(deliver(changed), /requires an enabled/);
+    if (!policy) assert.equal((await deliver({ ...changed, env: { ...changed.env,
+      RELEASE_IMAGE_SCOPE: 'registry-only' } })).target.gitops_enabled, false);
+  }
+});
