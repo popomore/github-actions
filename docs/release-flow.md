@@ -41,3 +41,14 @@ image-reference commits and Cloudflare deploy operations have their own
 receipts. Runtime acceptance needs an observed revision and passing business
 checks. Fixture CI does not establish live signing, publication, installation,
 platform submission or rollout acceptance.
+
+### Ordered npm packages
+
+A single version plan can deliver several tarballs. Set the channel policy's
+`packages` to an ordered array such as `["@example/sdk", "@example/cli"]`
+and supply the same number of `files` in that order. Omit `package`. Each
+package uses the same version, registry, access and dist-tag. The action checks
+every tarball and registry entry before publishing in order. A retry reuses
+only identical bytes on the requested channel. Writes are sequential. Inspect
+the receipt and registry after interruption, including any unknown outcome.
+Dry runs execute npm's local packaging verification without registry writes.
