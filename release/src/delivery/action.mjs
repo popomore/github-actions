@@ -34,21 +34,6 @@ function writeReceipt(receipt, file, env) {
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `Release ${receipt.unit}: ${receipt.status}; source \`${receipt.source_sha}\`; channel ${receipt.channel}.\n`);
   console.log(JSON.stringify({ unit: receipt.unit, status: receipt.status, receipt: file }));
 }
-export function runHook(phase, script, { cwd, plan, planFile, targetFile, receiptFile, env = process.env }) {
-  sourcePath(script);
-  const file = inside(cwd, script);
-  if (!/\.m?js$/.test(file) || !lstatSync(resolve(cwd, script)).isFile()) throw new Error('Delivery hook must be a regular source-owned Node script');
-  const committed = command(['git', 'show', `${plan.source_sha}:${script}`], { cwd, raw: true });
-  if (digest(readFileSync(file)) !== digest(committed)) throw new Error('Delivery hook differs from the release source');
-  if (existsSync(receiptFile)) throw new Error('Hook receipt path must be fresh');
-  command([process.execPath, file], { cwd, env: { ...env, RELEASE_HOOK_PHASE: phase, RELEASE_PLAN: resolve(planFile), RELEASE_TARGET: targetFile, RELEASE_HOOK_RECEIPT: receiptFile, RELEASE_CHANNEL: plan.channel === 'prerelease' ? 'preview' : 'stable' } });
-  const result = JSON.parse(readFileSync(receiptFile, 'utf8'));
-  if (result.schema !== 1 || result.source_sha !== plan.source_sha || result.unit !== plan.unit || result.tag !== plan.tag || result.version !== plan.version
-      || !['prepared', 'submitted', 'deployed', 'verified'].includes(result.status)) throw new Error('Delivery hook returned another release identity');
-  if (phase === 'verify' && (result.status !== 'verified' || typeof result.revision !== 'string' || !result.revision
-      || !Array.isArray(result.checks) || !result.checks.length || result.checks.some(row => typeof row.name !== 'string' || !row.name || row.passed !== true))) throw new Error('Runtime verification requires an observed revision and passing business checks');
-  return result;
-}
 // Registry writes cannot be atomic. Check every identity and dist-tag before
 // committing the first package, then re-check at each write to catch races.
 export async function deliverNpmGroup({ files, policy, common, publish, records, beforeWrite }) {
@@ -76,6 +61,21 @@ export async function deliverNpmGroup({ files, policy, common, publish, records,
   }
 }
 
+export function runHook(phase, script, { cwd, plan, planFile, targetFile, receiptFile, env = process.env }) {
+  sourcePath(script);
+  const file = inside(cwd, script);
+  if (!/\.m?js$/.test(file) || !lstatSync(resolve(cwd, script)).isFile()) throw new Error('Delivery hook must be a regular source-owned Node script');
+  const committed = command(['git', 'show', `${plan.source_sha}:${script}`], { cwd, raw: true });
+  if (digest(readFileSync(file)) !== digest(committed)) throw new Error('Delivery hook differs from the release source');
+  if (existsSync(receiptFile)) throw new Error('Hook receipt path must be fresh');
+  command([process.execPath, file], { cwd, env: { ...env, RELEASE_HOOK_PHASE: phase, RELEASE_PLAN: resolve(planFile), RELEASE_TARGET: targetFile, RELEASE_HOOK_RECEIPT: receiptFile, RELEASE_CHANNEL: plan.channel === 'prerelease' ? 'preview' : 'stable' } });
+  const result = JSON.parse(readFileSync(receiptFile, 'utf8'));
+  if (result.schema !== 1 || result.source_sha !== plan.source_sha || result.unit !== plan.unit || result.tag !== plan.tag || result.version !== plan.version
+      || !['prepared', 'submitted', 'deployed', 'verified'].includes(result.status)) throw new Error('Delivery hook returned another release identity');
+  if (phase === 'verify' && (result.status !== 'verified' || typeof result.revision !== 'string' || !result.revision
+      || !Array.isArray(result.checks) || !result.checks.length || result.checks.some(row => typeof row.name !== 'string' || !row.name || row.passed !== true))) throw new Error('Runtime verification requires an observed revision and passing business checks');
+  return result;
+}
 export async function deliver({ type, plan: inputPlan, planFile, files: selectedFiles, repository: repositoryOverride, notes: noteOverride, draftOnly = false, checkExisting = false, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
   if (!['assets', 'npm', 'python', 'image', 'cloudflare-worker'].includes(type)) throw new Error('Unsupported delivery type');
   // The plan is the identity resolved by the release-source step (or its receipt
