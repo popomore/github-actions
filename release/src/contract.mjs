@@ -67,11 +67,16 @@ export function validatePlan(plan) {
 }
 // Resolve the release identity for a tag push from the annotated tag and the
 // source manifest. The tag message is the immutable record written by the planner.
-export function resolveSource({ manifest, manifestPath, tag, sha, event, refType, refName, cwd = process.cwd() }) {
-  const requestedSha = fullSha(sha), branch = manifest.flow === 'channels' ? 'release' : manifest.branch ?? 'main';
-  if (event !== 'push' || refType !== 'tag' || !tag || tag !== refName) throw new Error('Publication requires the triggering tag push');
+export function resolveSource({ manifest, manifestPath, tag, sha, event, refType, refName, dryRun = false, repository, cwd = process.cwd() }) {
+  const requestedSha = fullSha(sha);
+  const tagPush = event === 'push' && refType === 'tag' && tag === refName;
+  const inspection = dryRun === true && !tagPush;
+  const manual = inspection && event === 'workflow_dispatch';
+  if (!tag || (!inspection && !tagPush)) throw new Error('Publication requires the triggering tag push');
   const identity = parseSemanticTag(safeTag(tag), manifest.tag_prefix ?? 'v');
-  if (manifest.flow === 'channels' && identity.channel === 'prerelease') throw new Error('Preview identity tags are not delivery events');
+  const preview = identity.channel === 'prerelease';
+  const branch = manifest.flow === 'channels' && !preview ? 'release' : manifest.branch ?? 'main';
+  if (manifest.flow === 'channels' && preview && !manual) throw new Error('Preview identity tags are not delivery events');
   if (identity.channel === 'prerelease' && manifest.prerelease !== 'preview') throw new Error('Unit does not declare a preview channel');
   if (git(cwd, 'cat-file', '-t', `refs/tags/${tag}`) !== 'tag') throw new Error('Expected an annotated tag');
   const sourceSha = fullSha(git(cwd, 'rev-parse', `refs/tags/${tag}^{commit}`));
@@ -79,6 +84,7 @@ export function resolveSource({ manifest, manifestPath, tag, sha, event, refType
   if (git(cwd, 'cat-file', '-t', requestedSha) === 'tag' && git(cwd, 'rev-parse', `refs/tags/${tag}`) !== requestedSha) throw new Error('Tag object moved from the workflow event source SHA');
   git(cwd, 'merge-base', '--is-ancestor', sourceSha, `refs/remotes/origin/${branch}`);
   const saved = JSON.parse(git(cwd, 'for-each-ref', '--format=%(contents)', `refs/tags/${tag}`));
+  if (inspection && (!repository || saved.repository !== repository)) throw new Error('Unexpected tag repository');
   if (saved.kind !== 'semantic-release' || saved.unit !== manifest.unit || saved.tag !== tag || saved.version !== identity.version
       || saved.channel !== identity.channel || saved.source_sha !== sourceSha || saved.manifest_sha !== manifest.manifestSha
       || saved.manifest_path !== manifestPath || (saved.type !== undefined && saved.type !== manifest.type)) throw new Error('Semantic release tag differs from its source policy');

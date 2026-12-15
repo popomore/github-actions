@@ -68,4 +68,48 @@ test('a manual dry-run resolves the selected tag using its historical manifest',
   const output = f.output();
   assert.equal(output['source-sha'], taggedSha);
   assert.equal(output['manifest-sha'], plan.manifest_sha);
+  const pr = f.run({ GITHUB_SHA: branchSha, GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF_TYPE: 'branch',
+    RELEASE_MANIFEST: '.release/app.json', RELEASE_TAG: plan.tag, RELEASE_DRY_RUN: 'true' });
+  assert.equal(pr.status, 0, pr.stderr);
 });
+
+test('the composite leaves an omitted tag empty on a branch', () => {
+  const action = readFileSync(new URL('../../release-source/action.yml', import.meta.url), 'utf8');
+  assert.doesNotMatch(action, /default: .*github\.ref_name/);
+  assert.match(action, /RELEASE_TAG: \$\{\{ inputs.tag \}\}/);
+});
+
+for (const timestamp of [false, true]) {
+  test(`manual verification checks the original ${timestamp ? 'timestamp' : 'semantic'} preview without enabling tag delivery`, async t => {
+    const f = fixture(t), manifestPath = '.release/app.json', path = resolve(f.cwd, manifestPath);
+    const unit = { ...JSON.parse(readFileSync(path)), flow: 'channels', prerelease: 'preview', auto_on_main: true };
+    if (timestamp) unit.preview_tag_compatibility = 'timestamp';
+    writeFileSync(path, JSON.stringify(unit));
+    const sha = f.commit('fix(app): restore preview');
+    const planned = await planUnit({ cwd: f.cwd, manifestPath, sourceSha: sha, repository: 'fixture/app', preview: true });
+    const { previewCompatibilityPlan } = await import('../src/tags.mjs');
+    const plan = timestamp ? previewCompatibilityPlan(planned, f.git('log', '-1', '--format=%ct', sha))
+      : { ...planned, kind: 'semantic-release' };
+    f.git('tag', '-a', plan.tag, '-m', JSON.stringify(plan));
+    const tip = f.commit('docs: update guide');
+    const env = { GITHUB_SHA: tip, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF_TYPE: 'branch',
+      GITHUB_REF_NAME: 'main', RELEASE_MANIFEST: manifestPath, RELEASE_TAG: plan.tag, RELEASE_DRY_RUN: 'true' };
+    assert.notEqual(f.run(env).status, 0, 'preview outside main ancestry');
+    f.git('update-ref', 'refs/remotes/origin/main', tip);
+    const result = f.run(env);
+    assert.equal(result.status, 0, result.stderr);
+    const out = f.output();
+    assert.equal(out['source-sha'], sha);
+    assert.equal(out['tag-object-sha'], f.git('rev-parse', plan.tag));
+    assert.equal(out.version, plan.version);
+    assert.equal(out.channel, plan.channel);
+    assert.equal(JSON.parse(out.plan).created, false);
+    assert.notEqual(f.run({ ...env, GITHUB_REPOSITORY: 'other/app' }).status, 0);
+    assert.notEqual(f.run({ ...env, RELEASE_DRY_RUN: 'false' }).status, 0);
+    for (const dry of ['true', 'false']) {
+      const push = f.run({ ...env, GITHUB_EVENT_NAME: 'push', GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: plan.tag,
+        GITHUB_SHA: sha, RELEASE_DRY_RUN: dry });
+      assert.notEqual(push.status, 0);
+    }
+  });
+}
