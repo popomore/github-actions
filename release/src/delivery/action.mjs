@@ -135,7 +135,7 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
       if (policy.dockerfile) inside(cwd, policy.dockerfile);
       const options = { image: policy.image, context: policy.context, dockerfile: policy.dockerfile,
         platforms: policy.platforms, version: plan.version, sourceSha: plan.source_sha,
-        buildArgs: policy.build_args, push: !dryRun, output: policy.output ?? 'preflight.tar' };
+        buildArgs: policy.build_args, push: !dryRun, output: policy.portable_archive ?? policy.output ?? 'preflight.tar' };
       imageArgs(options);
       if (policy.portable_archive !== undefined) checkPortableArchive(options, policy.portable_archive);
       value.target = { preflight_only: true, image: policy.image, gitops_enabled: Boolean(imagePolicy?.enabled) };

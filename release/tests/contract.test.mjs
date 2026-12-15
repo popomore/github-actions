@@ -299,3 +299,22 @@ test('preflight of an authorized tag push only reads source even with live-mode 
   assert.ok(reads.some(url => url.endsWith('/git/tags/' + tagSha)));
   await assert.rejects(deliver({ ...args, plan: { ...args.plan, tag_object_sha: 'a'.repeat(40) } }), /tag object moved/);
 });
+
+test('image preflight validates the effective portable archive before building', async t => {
+  const { deliver } = await import('../src/delivery/action.mjs');
+  const { cwd, commit, plan } = fixture(t);
+  const path = resolve(cwd, '.release/app.json');
+  const stable = { image: 'registry.example/app', context: 'app', output: '' };
+  const unit = { ...JSON.parse(readFileSync(path)), type: 'image', flow: 'channels', prerelease: 'preview', delivery: { stable } };
+  async function check(archive) {
+    stable.portable_archive = archive;
+    writeFileSync(path, JSON.stringify(unit));
+    const sha = commit('fix(app): validate portable archive');
+    return deliver({ type: 'image', cwd, dryRun: true, plan: await plan(),
+      env: { GITHUB_SHA: sha, RELEASE_IMAGE_PREFLIGHT: 'true', RELEASE_IMAGE_SCOPE: 'registry-only' },
+      publishers: { image() { assert.fail('unexpected build'); } } });
+  }
+  assert.equal((await check('runner.tar')).target.preflight_only, true);
+  await assert.rejects(check('../runner.tar'), /local Docker tar/);
+  await assert.rejects(check(undefined), /requires an output archive/);
+});
