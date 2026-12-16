@@ -64,6 +64,33 @@ function writeReceipt(receipt, file, env) {
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `Release ${receipt.unit}: ${receipt.status}; source \`${receipt.source_sha}\`; channel ${receipt.channel}.\n`);
   console.log(JSON.stringify({ unit: receipt.unit, status: receipt.status, receipt: file }));
 }
+// Registry writes cannot be atomic. Check every identity and dist-tag before
+// committing the first package, then re-check at each write to catch races.
+export async function deliverNpmGroup({ files, policy, common, publish, records, beforeWrite }) {
+  const names = policy.packages;
+  if (policy.package !== undefined || !Array.isArray(names) || !names.length ||
+      names.length !== files.length || new Set(names).size !== names.length ||
+      names.some(name => typeof name !== 'string' || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) ||
+      (policy.access === 'restricted' && names.some(name => !name.startsWith('@'))) ||
+      files.some(file => !file.name.endsWith('.tgz'))) {
+    throw new Error('Expected one ordered tarball for each distinct npm package');
+  }
+  const requests = names.map((expectedName, i) => ({ ...common, file: files[i], expectedName }));
+  for (const request of requests) {
+    const result = await publish({ ...request, inspectOnly: true });
+    records.push({ name: request.expectedName, status: 'verified', ...result });
+  }
+  if (common.dryRun) return;
+  for (const [index, request] of requests.entries()) {
+    beforeWrite();
+    const record = records[index];
+    record.status = 'unknown';
+    const result = await publish({ ...request, expectedIntegrity: record.integrity });
+    if (result.integrity !== record.integrity) throw new Error('npm bytes changed after preflight');
+    Object.assign(record, result, { status: result.reused ? 'reused' : 'published', published: true });
+  }
+}
+
 export function runHook(phase, script, { cwd, plan, planFile, targetFile, receiptFile, env = process.env }) {
   sourcePath(script);
   const file = inside(cwd, script);
@@ -123,6 +150,10 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
   const hook = phase => {
     if (!policy[phase] || dryRun) return;
     const path = file + `.${phase}.${env.GITHUB_RUN_ID ?? 'local'}.${env.GITHUB_RUN_ATTEMPT ?? '1'}.json`;
+    if (!planFile) {
+      planFile = path + '.plan.json';
+      writeFileSync(planFile, JSON.stringify(plan), { flag: 'wx' });
+    }
     if (phase !== 'verify') writeAttempted = !dryRun;
     writeFileSync(targetFile, JSON.stringify(value.target, null, 2) + '\n');
     value.stages.push({ phase, ...runHook(phase, policy[phase], { cwd, plan, planFile, targetFile, receiptFile: path, env }) });
@@ -161,7 +192,7 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
     const names = selectedFiles ?? policy.files;
     const files = ['assets', 'npm', 'python'].includes(type) ? artifacts(names, cwd) : [];
     value.artifacts = files.map(({ path, ...entry }) => entry);
-    writeAttempted = !dryRun;
+    if (type !== 'npm' || policy.packages === undefined) writeAttempted = !dryRun;
     if (type === 'assets') {
       const repository = repositoryOverride ?? policy.repository ?? plan.repository;
       const explicitNotes = noteOverride ?? (policy.notes_file ? git(cwd, 'show', `${plan.source_sha}:${sourcePath(policy.notes_file)}`) : undefined);
@@ -169,8 +200,16 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
       const notes = explicitNotes ?? plan.notes;
       value.target = dryRun ? { repository, published: false } : await (publishers.assets ?? publishAssets)({ plan, files, token, repository, notes, draftOnly, apiUrl: env.GITHUB_API_URL, fetchImpl });
     } else if (type === 'npm') {
-      if (files.length !== 1 || !files[0].name.endsWith('.tgz')) throw new Error('npm delivery requires one packed tarball');
-      value.target = await (publishers.npm ?? publishNpm)({ file: files[0], version: value.artifact_version, registry: policy.registry, access: policy.access, distTag: policy.dist_tag, expectedName: policy.package, dryRun });
+      const publish = publishers.npm ?? publishNpm;
+      const common = { version: value.artifact_version, registry: policy.registry, access: policy.access, distTag: policy.dist_tag, dryRun };
+      if (policy.packages !== undefined) {
+        value.target = { packages: [] };
+        await deliverNpmGroup({ files, policy, common, publish, records: value.target.packages,
+          beforeWrite: () => { writeAttempted = true; } });
+      } else {
+        if (files.length !== 1 || !files[0].name.endsWith('.tgz')) throw new Error('npm delivery requires one packed tarball');
+        value.target = await publish({ ...common, file: files[0], expectedName: policy.package });
+      }
     } else if (type === 'python') {
       value.target = await (publishers.python ?? publishPython)({ files, version: value.artifact_version, expectedName: policy.package, repositoryUrl: policy.repository_url, indexJsonUrl: policy.index_json_url?.replaceAll('{version}', value.artifact_version), dryRun, fetchImpl });
     } else if (type === 'image') {

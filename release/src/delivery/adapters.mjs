@@ -47,7 +47,7 @@ export function releaseWorker(options) {
   if (!options.dryRun && !records.some(row => row.type === 'deploy' && typeof row.version_id === 'string' && row.version_id.length > 0)) throw new Error('Wrangler succeeded without structured deployment evidence; inspect the remote state before retrying');
   return { environment: options.environment, config: options.config, operations: records.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => /^(type|version|version_id|deployment_id|worker_name|worker_tag|name|url|urls|deployment_url)$/.test(key)))) };
 }
-export function publishNpm({ file, version, registry, access, distTag, dryRun, expectedName }) {
+export function publishNpm({ file, version, registry, access, distTag, dryRun, expectedName, expectedIntegrity, inspectOnly = false }) {
   if (!/^https:\/\//.test(registry ?? '') || !['public', 'restricted'].includes(access) || !/^[a-z][\w-]*$/.test(distTag ?? '')) throw new Error('Explicit npm registry, access and dist-tag are required');
   const metadata = JSON.parse(command(['tar', '-xOf', file.path, 'package/package.json']));
   httpsEndpoint(registry);
@@ -56,6 +56,7 @@ export function publishNpm({ file, version, registry, access, distTag, dryRun, e
   const scope = /^(@[^/]+)\//.exec(expectedName)?.[1];
   const registryArgs = ['--registry', registry, ...(scope ? [`--${scope}:registry=${registry}`] : [])];
   const integrity = `sha512-${fileHash(file.path, 'sha512', 'base64')}`;
+  if (expectedIntegrity && integrity !== expectedIntegrity) throw new Error('npm bytes changed after preflight');
   if (dryRun) { command(['npm', 'publish', file.path, '--dry-run', '--ignore-scripts', ...registryArgs, '--access', access, '--tag', distTag]); return { registry, integrity, published: false }; }
   const read = () => spawnSync('npm', ['view', `${expectedName}@${version}`, 'dist.integrity', '--json', ...registryArgs], { encoding: 'utf8' });
   const readChannel = () => {
@@ -73,6 +74,7 @@ export function publishNpm({ file, version, registry, access, distTag, dryRun, e
   if (!/E404/.test(remote.stderr + remote.stdout)) throw new Error('Cannot inspect npm registry; refusing to publish');
   const current = readChannel();
   if (current && compareVersions(current, version) > 0) throw new Error('Refusing to replace a newer npm distribution tag');
+  if (inspectOnly) return { registry, integrity, published: false };
   // No package lifecycle scripts execute after the exact tarball has been checked.
   command(['npm', 'publish', file.path, '--ignore-scripts', ...registryArgs, '--access', access, '--tag', distTag]);
   remote = read();
