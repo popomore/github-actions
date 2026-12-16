@@ -7,6 +7,11 @@ inputs:
   dry-run:
     description: Validate without remote writes or resource hooks. Build tools must be installed by the product.
     default: 'true'
+  preflight-only:
+    description: Verify source and image policy without hooks, Docker or remote writes.
+    default: 'false'
+  gitops-scope:
+    description: Optional required GitOps scope JSON or registry-only. Never overrides a source target.
   source-token:
     description: Source-repository credential for provenance and Preview identity tags; independent of distribution credentials.
     default: ${{ github.token }}
@@ -39,6 +44,8 @@ runs:
       env:
         RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
         RELEASE_TYPE: image
+        RELEASE_IMAGE_PREFLIGHT: ${{ inputs.preflight-only }}
+        RELEASE_IMAGE_SCOPE: ${{ inputs.gitops-scope }}
         RELEASE_PLAN: ${{ inputs.plan }}
         RELEASE_DRY_RUN: ${{ inputs.dry-run }}
         RELEASE_TOKEN: ${{ inputs.token }}

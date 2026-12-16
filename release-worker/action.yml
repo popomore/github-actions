@@ -4,6 +4,9 @@ inputs:
   plan:
     description: JSON release plan resolved from the annotated tag by release-source.
     required: true
+  worker:
+    description: Exact source target name. Required for worker_mode named and forbidden for batch delivery.
+    default: ''
   dry-run:
     description: Validate without remote writes or resource hooks. Build tools must be installed by the product.
     default: 'true'
@@ -34,6 +37,7 @@ runs:
       env:
         RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
         RELEASE_TYPE: cloudflare-worker
+        RELEASE_WORKER_NAME: ${{ inputs.worker }}
         RELEASE_PLAN: ${{ inputs.plan }}
         RELEASE_DRY_RUN: ${{ inputs.dry-run }}
         RELEASE_TOKEN: ${{ inputs.token }}
