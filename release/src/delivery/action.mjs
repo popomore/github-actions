@@ -5,7 +5,8 @@ import { parseSemanticTag, validatePlan, verifyCheckout, verifyRemoteSource, rea
 import { artifacts, command, inside } from './files.mjs';
 import { publishAssets, inspectRelease } from './assets.mjs';
 import { formatError } from './github.mjs';
-import { publishNpm, publishPython, releaseImage, releaseWorker, workerArgs } from './adapters.mjs';
+import { publishNpm, publishPython, imageArgs, releaseImage, releaseWorker, workerArgs } from './adapters.mjs';
+import { checkImageScope } from './image-scope.mjs';
 import { imageGitopsPolicy, updateImageGitops } from './image-gitops.mjs';
 import { githubGitopsApi } from './gitops-api.mjs';
 
@@ -38,6 +39,23 @@ export function deliveryPolicy(unit, plan) {
   if (unit.type === 'npm' && (policy.dist_tag === 'latest' && channel === 'preview' || !policy.dist_tag)) throw new Error('Preview cannot update the npm latest channel');
   return policy;
 }
+function checkPortableArchive(options, archive) {
+  if (typeof archive !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar$/.test(archive) ||
+      (options.platforms ?? '').includes(',')) throw new Error('A portable image needs one platform and a local Docker tar filename');
+  if (lstatSync(archive, { throwIfNoEntry: false })) throw new Error('Refusing to replace an existing portable archive');
+}
+export async function deliverImage(options, archive, publish = releaseImage) {
+  if (archive === undefined) return publish(options);
+  checkPortableArchive(options, archive);
+  const built = await publish({ ...options, push: false, output: archive });
+  if (built.archive_format !== 'docker' || built.archive !== archive || !/^[a-f0-9]{64}$/.test(built.archive_sha256 ?? '')) {
+    throw new Error('Missing portable Docker archive evidence');
+  }
+  if (!options.push) return built;
+  // The existing importer verifies the digest, source label and tag before pushing.
+  return publish({ ...options, output: archive, loadArchive: archive, archiveSha256: built.archive_sha256 });
+}
+
 function writeReceipt(receipt, file, env) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(receipt, null, 2) + '\n');
@@ -73,7 +91,11 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
   if (plan.type && unit.type !== plan.type) throw new Error('Adapter type differs from the release plan');
   if (unit.unit !== plan.unit || manifestSha !== plan.manifest_sha) throw new Error('Release plan differs from its source unit');
   // Additional typed outputs must be declared by the same immutable unit.
-  const companion = unit.flow === 'channels' && unit.type === 'assets' && type === 'image' && unit.image_delivery;
+  const companion = unit.flow === 'channels' && (
+    (unit.type === 'assets' && type === 'image' && unit.image_delivery) ||
+    (['npm', 'python', 'image'].includes(unit.type) && type === 'assets' && unit.assets_delivery)
+  );
+  if (companion && plan.type !== unit.type) throw new Error('Companion delivery requires the original plan type');
   if (type !== unit.type && !companion) throw new Error('Adapter type differs from the release plan');
   const policy = deliveryPolicy(companion ? { type, delivery: companion } : unit, plan);
   if (checkExisting) {
@@ -89,6 +111,9 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
   const workers = type === 'cloudflare-worker' ? selectWorkers(policy, workerName).map(row => ({ ...row, directory: inside(cwd, row.directory), root: cwd, config: row.config ?? '', dryRun })) : [];
   workers.forEach(workerArgs);
   const imagePolicy = type === 'image' ? imageGitopsPolicy(policy.gitops, plan, policy.image, { allowCompanion: Boolean(companion) }) : null;
+  const imagePreflight = type === 'image' ? env.RELEASE_IMAGE_PREFLIGHT ?? 'false' : 'false';
+  if (!['true', 'false'].includes(imagePreflight)) throw new Error('preflight-only must be boolean');
+  if (type === 'image') checkImageScope(env.RELEASE_IMAGE_SCOPE, imagePolicy);
   if (!dryRun && imagePolicy?.enabled && !gitopsToken) throw new Error('Image GitOps requires its explicit token before publication');
   const file = resolve(receiptFile || resolve(env.RUNNER_TEMP || cwd, `release-${type}-${plan.unit}-${plan.source_sha}-${digest(plan.tag).slice(0, 16)}${workerName ? '-' + workerName : ''}.json`)), targetFile = file + '.target.json';
   const value = { ...plan, artifact_version: artifactVersion(plan), status: 'verified', artifacts: [], target: {}, stages: [], dry_run: dryRun,
@@ -118,6 +143,18 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
       if (env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== ref) throw new Error('Delivery requires the original tag push event');
       await verifyRemoteSource({ ...plan, flow: unit.flow }, { token: sourceToken, apiUrl: env.GITHUB_API_URL, fetchImpl, cwd });
     }
+    if (imagePreflight === 'true') {
+      inside(cwd, policy.context);
+      if (policy.dockerfile) inside(cwd, policy.dockerfile);
+      const options = { image: policy.image, context: policy.context, dockerfile: policy.dockerfile,
+        platforms: policy.platforms, version: plan.version, sourceSha: plan.source_sha,
+        buildArgs: policy.build_args, push: !dryRun, output: policy.portable_archive ?? policy.output ?? 'preflight.tar' };
+      imageArgs(options);
+      if (policy.portable_archive !== undefined) checkPortableArchive(options, policy.portable_archive);
+      value.target = { preflight_only: true, image: policy.image, gitops_enabled: Boolean(imagePolicy?.enabled) };
+      writeReceipt(value, file, env);
+      return value;
+    }
     // Preparation belongs to the same product delivery (resources, migrations,
     // bindings, domains). Read-only validation never executes these hooks.
     hook('prepare');
@@ -140,7 +177,7 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
       inside(cwd, policy.context); if (policy.dockerfile) inside(cwd, policy.dockerfile);
       // Version projections are substitutions, never another version calculator.
       const buildArgs = (policy.build_args ?? []).map(arg => arg.replaceAll('{version}', plan.version).replaceAll('{source_sha}', plan.source_sha));
-      value.target = await (publishers.image ?? releaseImage)({ image: policy.image, context: policy.context, dockerfile: policy.dockerfile, platforms: policy.platforms, buildArgs, version: plan.version, sourceSha: plan.source_sha, push: !dryRun, output: policy.output ?? resolve(env.RUNNER_TEMP || cwd, `${plan.unit}.image.tar`) });
+      value.target = await deliverImage({ image: policy.image, context: policy.context, dockerfile: policy.dockerfile, platforms: policy.platforms, buildArgs, version: plan.version, sourceSha: plan.source_sha, push: !dryRun, output: policy.output ?? resolve(env.RUNNER_TEMP || cwd, `${plan.unit}.image.tar`) }, policy.portable_archive, publishers.image);
       published = !dryRun;
       if (imagePolicy) {
         value.target.gitops = await (publishers.gitops ?? updateImageGitops)({ policy: imagePolicy, plan, target: value.target, dryRun, api: !dryRun && imagePolicy.enabled ? githubGitopsApi(gitopsToken, { refUpdates: true }) : undefined });

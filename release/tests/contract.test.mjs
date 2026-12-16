@@ -170,3 +170,151 @@ test('a declared companion image shares the assets plan and cannot change its id
   assert.deepEqual(result.target, { version: original.version, sourceSha: sha, push: false });
   await assert.rejects(deliver({ cwd, plan: { ...original, type: 'image' }, type: 'image', env: { GITHUB_SHA: sha } }), /Adapter type/);
 });
+
+for (const type of ['npm', 'python', 'image']) {
+  test(`source-declared ${type} assets keep the package plan and channel`, async t => {
+    const { deliver } = await import('../src/delivery/action.mjs');
+    const { cwd, commit, plan } = fixture(t);
+    const path = resolve(cwd, '.release/app.json');
+    const unit = JSON.parse(readFileSync(path));
+    Object.assign(unit, { type, flow: 'channels', prerelease: 'preview', assets_delivery: {
+      stable: { files: ['app/file'] }
+    } });
+    writeFileSync(path, JSON.stringify(unit));
+    const sha = commit('feat(app): attach distribution archives');
+    const original = await plan();
+    const args = { cwd, plan: original, type: 'assets', env: { GITHUB_SHA: sha } };
+    const result = await deliver(args);
+    assert.equal(result.type, type);
+    assert.equal(result.source_sha, sha);
+    assert.equal(result.version, original.version);
+    assert.equal(result.artifacts.length, 1);
+    await assert.rejects(deliver({ ...args, plan: { ...original, type: 'assets' } }), /Adapter type/);
+    await assert.rejects(deliver({ ...args, plan: { ...original, type: undefined } }), /original plan type/);
+    await assert.rejects(deliver({ ...args, plan: { ...original, channel: 'prerelease' } }), /delivery policy/);
+    delete unit.assets_delivery;
+    writeFileSync(path, JSON.stringify(unit));
+    const next = commit('fix(app): remove the companion');
+    await assert.rejects(deliver({ ...args, plan: await plan(), env: { GITHUB_SHA: next } }), /Adapter type/);
+  });
+}
+
+test('portable image uploads consume the exact local build and fail closed on missing evidence', async () => {
+  const { deliverImage } = await import('../src/delivery/action.mjs');
+  const archive = 'fixture-runner.tar';
+  const options = { image: 'registry.example/app', version: '1.2.3', sourceSha: 'a'.repeat(40), push: true };
+  const calls = [];
+  const publish = args => {
+    calls.push(args);
+    return { archive: args.output, archive_format: 'docker', archive_sha256: 'b'.repeat(64) };
+  };
+  await deliverImage(options, archive, publish);
+  assert.deepEqual(calls, [{ ...options, push: false, output: archive },
+    { ...options, output: archive, loadArchive: archive, archiveSha256: 'b'.repeat(64) }]);
+  calls.length = 0;
+  await deliverImage({ ...options, push: false }, archive, publish);
+  assert.deepEqual(calls, [{ ...options, push: false, output: archive }]);
+  for (const name of ['../outside.tar', '/tmp/image.tar', 'image.zip', '']) {
+    await assert.rejects(deliverImage(options, name, publish), /one platform/);
+  }
+  await assert.rejects(deliverImage({ ...options, platforms: 'linux/arm64,linux/amd64' }, archive, publish), /one platform/);
+  await assert.rejects(deliverImage(options, archive, () => ({})), /evidence/);
+  assert.equal(calls.length, 1);
+});
+
+test('image preflight enforces caller scope against source without starting a build', async t => {
+  const { deliver } = await import('../src/delivery/action.mjs');
+  const { cwd, commit, plan } = fixture(t);
+  const path = resolve(cwd, '.release/app.json');
+  const image = 'registry.example/app';
+  const required = { schema: 1, repository: 'fixture/deploy', branch: 'main', directory: 'deploy/cluster/' };
+  const gitops = { repository: required.repository, branch: 'main', image, channels: ['stable'],
+    paths: [{ path: 'deploy/cluster/app.yaml', occurrences: 1 }] };
+  const unit = { ...JSON.parse(readFileSync(path)), type: 'image', flow: 'channels', prerelease: 'preview',
+    delivery: { stable: { image, context: 'app', gitops, prepare: 'should-not-run' } } };
+  writeFileSync(path, JSON.stringify(unit));
+  const sha = commit('feat(app): deploy an image');
+  const original = await plan();
+  const env = { GITHUB_SHA: sha, RELEASE_IMAGE_PREFLIGHT: 'true', RELEASE_IMAGE_SCOPE: JSON.stringify(required) };
+  const args = { type: 'image', cwd, env, plan: original, publishers: {
+    image() { assert.fail('unexpected Docker call'); }, gitops() { assert.fail('unexpected GitOps call'); }
+  } };
+  const result = await deliver(args);
+  assert.deepEqual(result.target, { preflight_only: true, image, gitops_enabled: true });
+  assert.equal(result.status, 'verified');
+  assert.deepEqual(result.stages, []);
+  await assert.rejects(deliver({ ...args, dryRun: false }), /explicit token/);
+  await assert.rejects(deliver({ ...args, env: { ...env, RELEASE_IMAGE_PREFLIGHT: 'yes' } }), /must be boolean/);
+  for (const patch of [{ branch: 'other' }, { repository: 'other/repo' }, { directory: 'deploy/clu/' },
+    { directory: 'deploy/cluster/../' }, { schema: 2 }, { unknown: true }]) {
+    await assert.rejects(deliver({ ...args, env: { ...env, RELEASE_IMAGE_SCOPE: JSON.stringify({ ...required, ...patch }) } }), /scope/);
+  }
+  await assert.rejects(deliver({ ...args, env: { ...env, RELEASE_IMAGE_SCOPE: 'registry-only' } }), /Registry-only/);
+  for (const policy of [{ ...gitops, channels: ['prerelease'] }, undefined]) {
+    unit.delivery.stable.gitops = policy;
+    writeFileSync(path, JSON.stringify(unit));
+    const source = commit('fix(app): adjust image promotion');
+    const changed = { ...args, plan: await plan(), env: { ...env, GITHUB_SHA: source } };
+    await assert.rejects(deliver(changed), /requires an enabled/);
+    if (!policy) assert.equal((await deliver({ ...changed, env: { ...changed.env,
+      RELEASE_IMAGE_SCOPE: 'registry-only' } })).target.gitops_enabled, false);
+  }
+});
+
+test('preflight of an authorized tag push only reads source even with live-mode inputs', async t => {
+  const { deliver } = await import('../src/delivery/action.mjs');
+  const { cwd, commit, plan, tag, git } = fixture(t);
+  const file = resolve(cwd, '.release/app.json');
+  const image = 'registry.example/app';
+  const scope = { schema: 1, repository: 'fixture/deploy', branch: 'main', directory: 'deploy/cluster/' };
+  const gitops = { repository: scope.repository, branch: scope.branch, image,
+    paths: [{ path: 'deploy/cluster/app.yaml', occurrences: 1 }] };
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file)), type: 'image',
+    flow: 'channels', prerelease: 'preview', auto_on_release: true,
+    delivery: { stable: { image, context: 'app', gitops, prepare: 'must-not-run' } } }));
+  const sha = commit('feat(app): release a scoped image');
+  const original = await plan();
+  await tag(original);
+  git('update-ref', 'refs/remotes/origin/release', sha);
+  const ref = 'refs/tags/' + original.tag;
+  const message = git('for-each-ref', '--format=%(contents)', ref);
+  const tagSha = git('rev-parse', ref);
+  const reads = [];
+  const args = { type: 'image', cwd, dryRun: false, token: 'fixture', gitopsToken: 'fixture-promotion',
+    plan: { ...original, tag_object_sha: tagSha },
+    env: { GITHUB_SHA: sha, GITHUB_EVENT_NAME: 'push', GITHUB_REF: ref, GITHUB_REPOSITORY: original.repository,
+      RELEASE_IMAGE_PREFLIGHT: 'true', RELEASE_IMAGE_SCOPE: JSON.stringify(scope) },
+    fetchImpl: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      assert.match(url, /\/repos\/fixture\/app\/git\//);
+      reads.push(url);
+      return Response.json(url.includes('/git/ref/') ? { object: { type: 'tag', sha: tagSha } }
+        : { object: { type: 'commit', sha }, message });
+    },
+    publishers: { image() { assert.fail('unexpected build'); }, gitops() { assert.fail('unexpected write'); } } };
+  const receipt = await deliver(args);
+  assert.equal(receipt.status, 'verified');
+  assert.deepEqual(receipt.stages, []);
+  assert.equal(receipt.target.preflight_only, true);
+  assert.ok(reads.some(url => url.endsWith('/git/tags/' + tagSha)));
+  await assert.rejects(deliver({ ...args, plan: { ...args.plan, tag_object_sha: 'a'.repeat(40) } }), /tag object moved/);
+});
+
+test('image preflight validates the effective portable archive before building', async t => {
+  const { deliver } = await import('../src/delivery/action.mjs');
+  const { cwd, commit, plan } = fixture(t);
+  const path = resolve(cwd, '.release/app.json');
+  const stable = { image: 'registry.example/app', context: 'app', output: '' };
+  const unit = { ...JSON.parse(readFileSync(path)), type: 'image', flow: 'channels', prerelease: 'preview', delivery: { stable } };
+  async function check(archive) {
+    stable.portable_archive = archive;
+    writeFileSync(path, JSON.stringify(unit));
+    const sha = commit('fix(app): validate portable archive');
+    return deliver({ type: 'image', cwd, dryRun: true, plan: await plan(),
+      env: { GITHUB_SHA: sha, RELEASE_IMAGE_PREFLIGHT: 'true', RELEASE_IMAGE_SCOPE: 'registry-only' },
+      publishers: { image() { assert.fail('unexpected build'); } } });
+  }
+  assert.equal((await check('runner.tar')).target.preflight_only, true);
+  await assert.rejects(check('../runner.tar'), /local Docker tar/);
+  await assert.rejects(check(undefined), /requires an output archive/);
+});
