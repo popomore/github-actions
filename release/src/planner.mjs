@@ -9,6 +9,8 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { git, digest, sourcePath } from './contract.mjs';
+import { canonicalPreview, previewCompatibilityPlan } from './tags.mjs';
+export { git, digest };
 import { validateUnit, matchPaths } from './unit.mjs';
 
 export function scopedCommits(cwd, commits, unit) {
@@ -58,20 +60,40 @@ export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = 
     git(root, 'clone', '--mirror', '--shared', resolve(cwd), mirror);
     git(mirror, 'update-ref', `refs/heads/${unit.branch}`, sourceSha);
     git(mirror, 'symbolic-ref', 'HEAD', `refs/heads/${unit.branch}`);
+    const publicTags = new Map();
     // Annotated plans are the durable channel record. Rehydrate core's channel
     // notes and explicitly declared legacy preview projections only in this mirror.
     for (const tag of git(mirror, 'tag', '--list', unit.tag_prefix + '*').split('\n').filter(Boolean)) {
       const canonical = tag.includes('-preview.');
-      if (!canonical) continue;
+      const projected = unit.preview_tag_compatibility === 'timestamp' &&
+        /^\d+\.\d+\.\d+\.[1-9]\d{0,11}-[0-9a-f]{7}$/.test(tag.slice(unit.tag_prefix.length));
+      if (!canonical && !projected) continue;
       let saved;
       try { saved = JSON.parse(git(mirror, 'for-each-ref', '--format=%(contents)', `refs/tags/${tag}`)); }
-      catch { throw new Error('Preview tag lacks a semantic-release plan'); }
+      catch { if (canonical) throw new Error('Preview tag lacks a semantic-release plan'); else continue; }
+      if (projected && saved?.kind !== 'semantic-release-compatibility') continue;
       const source = git(mirror, 'rev-parse', `refs/tags/${tag}^{commit}`);
-      if (saved.kind !== 'semantic-release' || saved.channel !== 'prerelease' || saved.unit !== unit.unit || saved.tag !== tag || saved.repository !== repository || saved.source_sha !== source
-          || saved.manifest_sha !== digest(execFileSync('git', ['show', `${source}:${sourcePath(saved.manifest_path)}`], { cwd: mirror })))
+      const manifest = execFileSync('git', ['show', `${source}:${sourcePath(saved.manifest_path)}`], { cwd: mirror });
+      if (saved.unit !== unit.unit || saved.tag !== tag || saved.repository !== repository || saved.source_sha !== source
+          || saved.manifest_sha !== digest(manifest)) throw new Error('Preview tag has conflicting release provenance');
+      let semanticTag = tag;
+      if (projected) {
+        const historical = JSON.parse(manifest);
+        if (historical.preview_tag_compatibility !== 'timestamp' || historical.type !== 'assets' ||
+            historical.unit !== unit.unit || historical.tag_prefix !== unit.tag_prefix ||
+            (saved.type !== undefined && saved.type !== 'assets')) throw new Error('Unexpected historical preview policy');
+        const original = canonicalPreview(saved, git(mirror, 'log', '-1', '--format=%ct', source));
+        semanticTag = original.tag;
+        publicTags.set(semanticTag, tag);
+        if (git(mirror, 'tag', '--list', semanticTag)) throw new Error('Conflicting semantic preview tags');
+        // Old annotations omitted the type. Only the verified historical manifest can supply it.
+        git(mirror, '-c', 'user.name=Release planner', '-c', 'user.email=planner@example.invalid',
+          'tag', '--no-sign', '-a', semanticTag, source, '-m', JSON.stringify({ ...original, type: historical.type }));
+      } else if (saved.kind !== 'semantic-release' || saved.channel !== 'prerelease') {
         throw new Error('Preview tag has conflicting release provenance');
+      }
       git(mirror, '-c', 'user.name=Release planner', '-c', 'user.email=planner@example.invalid',
-        'notes', '--ref', `semantic-release-${tag}`, 'add', '-f', '-m', JSON.stringify({ channels: ['preview'] }), source);
+        'notes', '--ref', `semantic-release-${semanticTag}`, 'add', '-f', '-m', JSON.stringify({ channels: ['preview'] }), source);
     }
     // A local stable reference gives core its required stable line while existing
     // products keep their approved real branches and promotion controls.
@@ -94,7 +116,15 @@ export async function planUnit({ cwd = process.cwd(), manifestPath, sourceSha = 
         return analyzeCommits({ preset: 'conventionalcommits' }, { ...context, commits: scopedCommits(work, context.commits, unit) });
       },
       async generateNotes(_config, context) {
+        // Only the release-note generator sees public tags. Core keeps semantic history.
+        const { lastRelease, nextRelease } = context;
+        const currentTag = preview && unit.preview_tag_compatibility === 'timestamp'
+          ? previewCompatibilityPlan({ tag: nextRelease.gitTag, version: nextRelease.version,
+            channel: 'prerelease', source_sha: sourceSha }, git(mirror, 'log', '-1', '--format=%ct', sourceSha)).tag
+          : nextRelease.gitTag;
         return generateNotes({ preset: 'conventionalcommits' }, { ...context,
+          lastRelease: { ...lastRelease, gitTag: publicTags.get(lastRelease.gitTag) ?? lastRelease.gitTag },
+          nextRelease: { ...nextRelease, gitTag: currentTag },
           commits: scopedCommits(work, context.commits, unit),
           options: { ...context.options, repositoryUrl: `https://github.com/${repository}.git` } });
       },

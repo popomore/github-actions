@@ -47,6 +47,16 @@ export function readUnit(cwd, sourceSha, manifestPath) {
   if (!TYPES.includes(unit.type)) throw new Error(`Unsupported release unit type: ${unit.type}`);
   return { unit, manifestSha: digest(bytes) };
 }
+// Only a source-bound historical manifest can supply an omitted asset type.
+export function historicalPreviewType(saved, cwd) {
+  const { unit, manifestSha } = readUnit(cwd, saved.source_sha, saved.manifest_path);
+  if (unit.preview_tag_compatibility !== 'timestamp' || unit.type !== 'assets' ||
+      unit.unit !== saved.unit || manifestSha !== saved.manifest_sha ||
+      saved.kind !== 'semantic-release-compatibility' || saved.channel !== 'timestamp' ||
+      saved.semantic_tag !== unit.tag_prefix + saved.semantic_version ||
+      (saved.type !== undefined && saved.type !== unit.type)) throw new Error('Unexpected historical preview policy');
+  return unit.type;
+}
 export function validatePlan(plan) {
   if (plan.schema !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(plan.unit ?? '')) throw new Error('Invalid release plan');
   fullSha(plan.source_sha);
@@ -57,11 +67,16 @@ export function validatePlan(plan) {
 }
 // Resolve the release identity for a tag push from the annotated tag and the
 // source manifest. The tag message is the immutable record written by the planner.
-export function resolveSource({ manifest, manifestPath, tag, sha, event, refType, refName, cwd = process.cwd() }) {
-  const requestedSha = fullSha(sha), branch = manifest.flow === 'channels' ? 'release' : manifest.branch ?? 'main';
-  if (event !== 'push' || refType !== 'tag' || !tag || tag !== refName) throw new Error('Publication requires the triggering tag push');
+export function resolveSource({ manifest, manifestPath, tag, sha, event, refType, refName, dryRun = false, repository, cwd = process.cwd() }) {
+  const requestedSha = fullSha(sha);
+  const tagPush = event === 'push' && refType === 'tag' && tag === refName;
+  const inspection = dryRun === true && !tagPush;
+  const manual = inspection && event === 'workflow_dispatch';
+  if (!tag || (!inspection && !tagPush)) throw new Error('Publication requires the triggering tag push');
   const identity = parseSemanticTag(safeTag(tag), manifest.tag_prefix ?? 'v');
-  if (manifest.flow === 'channels' && identity.channel === 'prerelease') throw new Error('Preview identity tags are not delivery events');
+  const preview = identity.channel === 'prerelease';
+  const branch = manifest.flow === 'channels' && !preview ? 'release' : manifest.branch ?? 'main';
+  if (manifest.flow === 'channels' && preview && !manual) throw new Error('Preview identity tags are not delivery events');
   if (identity.channel === 'prerelease' && manifest.prerelease !== 'preview') throw new Error('Unit does not declare a preview channel');
   if (git(cwd, 'cat-file', '-t', `refs/tags/${tag}`) !== 'tag') throw new Error('Expected an annotated tag');
   const sourceSha = fullSha(git(cwd, 'rev-parse', `refs/tags/${tag}^{commit}`));
@@ -69,6 +84,7 @@ export function resolveSource({ manifest, manifestPath, tag, sha, event, refType
   if (git(cwd, 'cat-file', '-t', requestedSha) === 'tag' && git(cwd, 'rev-parse', `refs/tags/${tag}`) !== requestedSha) throw new Error('Tag object moved from the workflow event source SHA');
   git(cwd, 'merge-base', '--is-ancestor', sourceSha, `refs/remotes/origin/${branch}`);
   const saved = JSON.parse(git(cwd, 'for-each-ref', '--format=%(contents)', `refs/tags/${tag}`));
+  if (inspection && (!repository || saved.repository !== repository)) throw new Error('Unexpected tag repository');
   if (saved.kind !== 'semantic-release' || saved.unit !== manifest.unit || saved.tag !== tag || saved.version !== identity.version
       || saved.channel !== identity.channel || saved.source_sha !== sourceSha || saved.manifest_sha !== manifest.manifestSha
       || saved.manifest_path !== manifestPath || (saved.type !== undefined && saved.type !== manifest.type)) throw new Error('Semantic release tag differs from its source policy');
@@ -86,7 +102,7 @@ export function verifyCheckout(plan, root = process.cwd(), env = process.env, { 
   if (plan.manifest_path && digest(readFileSync(inside(root, plan.manifest_path))) !== plan.manifest_sha) throw new Error('Workspace manifest differs from release source');
   return plan;
 }
-export async function verifyRemoteSource(plan, { token, apiUrl, fetchImpl = fetch, cwd = process.cwd() } = {}) {
+export async function verifyRemoteSource(plan, { token, apiUrl, timestampPreview = false, fetchImpl = fetch, cwd = process.cwd() } = {}) {
   if (!plan.tag) return;
   const api = new GitHub({ token, repository: plan.repository, apiUrl, fetchImpl });
   let object = (await api.request('GET', api.repo(`/git/ref/tags/${encodeURIComponent(plan.tag)}`))).object;
@@ -96,7 +112,13 @@ export async function verifyRemoteSource(plan, { token, apiUrl, fetchImpl = fetc
   // Re-read the plan from the remote tag so a local checkout cannot vouch for itself.
   if (plan.tag_object_sha) {
     const saved = JSON.parse((await api.request('GET', api.repo(`/git/tags/${plan.tag_object_sha}`))).message);
-    if (plan.flow === 'channels' && (saved.kind !== 'semantic-release' || ['repository', 'unit', 'type', 'manifest_path', 'channel', 'notes'].some(key => saved[key] !== plan[key]))) throw new Error('Remote channel plan differs');
+    if (timestampPreview && (plan.channel !== 'timestamp' || plan.kind !== 'semantic-release-compatibility' ||
+        saved.semantic_tag !== plan.semantic_tag || saved.semantic_version !== plan.semantic_version)) {
+      throw new Error('Remote compatibility projection differs');
+    }
+    if (timestampPreview && saved.type === undefined) saved.type = historicalPreviewType(saved, cwd);
+    const expectedKind = timestampPreview ? 'semantic-release-compatibility' : 'semantic-release';
+    if (plan.flow === 'channels' && (saved.kind !== expectedKind || ['repository', 'unit', 'type', 'manifest_path', 'channel', 'notes'].some(key => saved[key] !== plan[key]))) throw new Error('Remote channel plan differs');
     if (saved.source_sha !== plan.source_sha || saved.tag !== plan.tag || saved.version !== plan.version || saved.manifest_sha !== plan.manifest_sha) throw new Error('Remote release tag plan differs');
   }
   void cwd;

@@ -6,9 +6,9 @@ inputs:
     required: true
   tag:
     description: Annotated release tag; defaults to the pushing tag.
-    default: ${{ github.ref_name }}
+    default: ''
   dry-run:
-    description: Verify without publishing; a dry run may resolve a tag that is not yet annotated.
+    description: Verify without publishing. Omit the tag on a branch to inspect the current QA version.
     default: 'true'
   receipt-file:
     description: Output receipt path.
@@ -26,7 +26,7 @@ outputs:
     description: Artifact version.
     value: ${{ steps.source.outputs.version }}
   channel:
-    description: stable or prerelease.
+    description: stable, prerelease, timestamp or qa.
     value: ${{ steps.source.outputs.channel }}
   versioning:
     description: Always semantic-release for resolved plans.

@@ -11,6 +11,7 @@
   "exports": {
     "./merge-pr": "./merge-pr/index.mjs",
     "./pr-title": "./pr-title/policy.mjs",
+    "./release/apple": "./release/src/apple.mjs",
     "./release/planner": "./release/src/planner.mjs",
     "./release/tags": "./release/src/tags.mjs",
     "./release/contract": "./release/src/contract.mjs"

@@ -31,3 +31,21 @@ test('branch provenance uses authenticated API reads when checkout credentials a
   await verifyBranchTip({ repository: 'fixture/app', branch: 'main', sourceSha: 'a'.repeat(40) }, { token: 'fixture-token', fetchImpl });
   await assert.rejects(verifyBranchTip({ repository: 'fixture/app', branch: 'main', sourceSha: 'b'.repeat(40) }, { token: 'fixture-token', fetchImpl }), /Branch advanced/);
 });
+
+test('compatibility annotation retains canonical version and remote verification rejects drift', async () => {
+  const { previewCompatibilityPlan } = await import('../src/tags.mjs');
+  const { verifyRemoteSource } = await import('../src/contract.mjs');
+  const api = server(), options = { ...api, token: 'fixture-token' };
+  const projected = previewCompatibilityPlan({ ...plan, type: 'assets' }, '1793840000');
+  const result = await createTag(projected, options);
+  assert.equal((await createTag(projected, options)).created, false);
+  assert.equal(api.writes, 2);
+  const source = { ...result, flow: 'channels' };
+  await verifyRemoteSource(source, { ...options, timestampPreview: true });
+  await assert.rejects(verifyRemoteSource(source, options), /Remote channel plan/);
+  const changed = { ...source, semantic_tag: 'app-v1.1.0-preview.2', semantic_version: '1.1.0-preview.2' };
+  await assert.rejects(verifyRemoteSource(changed, { ...options, timestampPreview: true }), /compatibility projection/);
+  await assert.rejects(createTag(changed, options), /conflicting semantic_tag/);
+  await assert.rejects(createTag({ ...projected, channel: 'stable' }, options), /projection/);
+  assert.equal(api.writes, 2);
+});
