@@ -12,8 +12,20 @@ import { githubGitopsApi } from './gitops-api.mjs';
 export function workerTargets(policy) {
   const targets = policy.workers ?? [{ name: 'default', directory: policy.directory, config: policy.config, environment: policy.environment }];
   if (!Array.isArray(targets) || !targets.length || targets.length > 32 || new Set(targets.map(row => row?.name)).size !== targets.length
-      || targets.some(row => !/^[a-z][a-z0-9-]*$/.test(row?.name ?? '') || typeof row.directory !== 'string' || !/^[\w-]+$/.test(row.environment ?? ''))) throw new Error('Worker delivery requires named targets with explicit directories and environments');
+      || targets.some(row => typeof row?.name !== 'string' || !/^[a-z][a-z0-9-]*$/.test(row.name) || typeof row.directory !== 'string' || !/^[\w-]+$/.test(row.environment ?? ''))) throw new Error('Worker delivery requires named targets with explicit directories and environments');
   return targets;
+}
+export function selectWorkers(policy, worker = '') {
+  const targets = workerTargets(policy);
+  if (policy.worker_mode === undefined) {
+    if (worker !== '') throw new Error('Batch Worker delivery cannot select a single target');
+    return targets;
+  }
+  if (policy.worker_mode !== 'named' || !Array.isArray(policy.workers)) throw new Error('Invalid Worker selection mode');
+  if (policy.prepare || policy.consume || policy.verify) throw new Error('Named Worker jobs cannot run group hooks');
+  const selected = targets.find(row => row.name === worker);
+  if (!selected) throw new Error('Named Worker delivery requires an exact target from the source policy');
+  return [selected];
 }
 export function deliveryPolicy(unit, plan) {
   const channel = plan.channel === 'prerelease' ? 'preview' : 'stable';
@@ -49,11 +61,12 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
       || !Array.isArray(result.checks) || !result.checks.length || result.checks.some(row => typeof row.name !== 'string' || !row.name || row.passed !== true))) throw new Error('Runtime verification requires an observed revision and passing business checks');
   return result;
 }
-export async function deliver({ type, plan: inputPlan, planFile, files: selectedFiles, repository: repositoryOverride, notes: noteOverride, draftOnly = false, checkExisting = false, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
+export async function deliver({ type, workerName = '', plan: inputPlan, planFile, files: selectedFiles, repository: repositoryOverride, notes: noteOverride, draftOnly = false, checkExisting = false, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
   if (!['assets', 'npm', 'python', 'image', 'cloudflare-worker'].includes(type)) throw new Error('Unsupported delivery type');
   // The plan is the identity resolved by the release-source step (or its receipt
   // file). It is re-validated against the checkout and the source manifest here;
   // no checksum-bound transport is needed because the tag itself is the record.
+  if (workerName && type !== 'cloudflare-worker') throw new Error('Worker selection requires Worker delivery');
   const plan = validatePlan(planFile ? JSON.parse(readFileSync(planFile, 'utf8')) : inputPlan);
   verifyCheckout(plan, cwd, env, { dryRun });
   const { unit, manifestSha } = readUnit(cwd, plan.source_sha, plan.manifest_path);
@@ -73,11 +86,11 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
     console.log(JSON.stringify({ unit: plan.unit, exists: target.exists, complete: target.complete }));
     return target;
   }
-  const workers = type === 'cloudflare-worker' ? workerTargets(policy).map(row => ({ ...row, directory: inside(cwd, row.directory), root: cwd, config: row.config ?? '', dryRun })) : [];
+  const workers = type === 'cloudflare-worker' ? selectWorkers(policy, workerName).map(row => ({ ...row, directory: inside(cwd, row.directory), root: cwd, config: row.config ?? '', dryRun })) : [];
   workers.forEach(workerArgs);
   const imagePolicy = type === 'image' ? imageGitopsPolicy(policy.gitops, plan, policy.image, { allowCompanion: Boolean(companion) }) : null;
   if (!dryRun && imagePolicy?.enabled && !gitopsToken) throw new Error('Image GitOps requires its explicit token before publication');
-  const file = resolve(receiptFile || resolve(env.RUNNER_TEMP || cwd, `release-${type}-${plan.unit}-${plan.source_sha}-${digest(plan.tag).slice(0, 16)}.json`)), targetFile = file + '.target.json';
+  const file = resolve(receiptFile || resolve(env.RUNNER_TEMP || cwd, `release-${type}-${plan.unit}-${plan.source_sha}-${digest(plan.tag).slice(0, 16)}${workerName ? '-' + workerName : ''}.json`)), targetFile = file + '.target.json';
   const value = { ...plan, artifact_version: artifactVersion(plan), status: 'verified', artifacts: [], target: {}, stages: [], dry_run: dryRun,
     workflow_sha: env.GITHUB_WORKFLOW_SHA ?? '', run_id: env.GITHUB_RUN_ID ?? '', run_attempt: env.GITHUB_RUN_ATTEMPT ?? '' };
   mkdirSync(dirname(file), { recursive: true });
@@ -165,7 +178,7 @@ export async function deliver({ type, plan: inputPlan, planFile, files: selected
 export async function main(env = process.env) {
   const dryRun = env.RELEASE_DRY_RUN || 'true';
   if (!['true', 'false'].includes(dryRun)) throw new Error('dry-run must be boolean');
-  return deliver({ type: env.RELEASE_TYPE, planFile: env.RELEASE_PLAN_FILE, plan: env.RELEASE_PLAN ? JSON.parse(env.RELEASE_PLAN) : undefined,
+  return deliver({ type: env.RELEASE_TYPE, workerName: env.RELEASE_WORKER_NAME, planFile: env.RELEASE_PLAN_FILE, plan: env.RELEASE_PLAN ? JSON.parse(env.RELEASE_PLAN) : undefined,
     files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, repository: env.RELEASE_REPOSITORY || undefined, draftOnly: env.RELEASE_DRAFT_ONLY === 'true', notes: env.RELEASE_NOTES_FILE ? readFileSync(env.RELEASE_NOTES_FILE, 'utf8') : undefined, checkExisting: env.RELEASE_CHECK_EXISTING === 'true', dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
     sourceToken: env.RELEASE_SOURCE_TOKEN || env.RELEASE_TOKEN, gitopsToken: env.RELEASE_GITOPS_TOKEN, receiptFile: env.RELEASE_RECEIPT_FILE, env });
 }
