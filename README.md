@@ -106,3 +106,14 @@ verified title, and checks the resulting commit. Inspect ambiguous failures
 manually before any retry. Local locking cannot serialize different runners.
 The API cannot atomically pin the base or review state. This client does not
 enforce server-side branch protection or verify CODEOWNERS.
+
+### Worker matrices
+
+By default `release-worker` delivers every target in the selected channel together.
+For separate jobs, declare `"worker_mode": "named"` alongside the channel's
+`workers` array. Each job passes the same original plan and one exact `worker`
+name. The source policy supplies the directory, config and environment.
+Missing or unknown names fail before deployment. Batch policies reject selectors.
+Named jobs produce separate receipts and cannot repeat group lifecycle hooks.
+Run shared prerequisites once and require each expected job before reporting
+product delivery.
