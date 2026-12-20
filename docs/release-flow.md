@@ -10,6 +10,13 @@ in a semantic unit. Preserve the product's approved switches.
 | stable tag push | Fetch full history and release ancestry. Use `release-source` to read the saved plan and pass it to the specific delivery Action. |
 | PR or manual planning | Use dry-run without publishing credentials. Writes are rejected. |
 
+On a branch, omit the tag input of `release-source` for a tagless QA plan.
+To inspect an annotated preview, use `workflow_dispatch` with `dry-run: 'true'`
+and an explicit tag. Fetch the tag and main history. The resolver verifies
+the original repository, source manifest and main ancestry, including the
+commit time and short hash for timestamp previews. This does not authorize
+delivery. Stable channel tags still require release ancestry.
+
 The stable switch defaults to false. The planner returns `release=false`
 for an unchanged or disabled batch. A single active unit exposes `plan` and
 `channel`. For multiple units select by unit from the JSON array `plans`.

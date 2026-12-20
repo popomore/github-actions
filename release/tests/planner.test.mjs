@@ -243,3 +243,87 @@ test('channel planning keeps independent switches and prohibits manual writes', 
   const plans = readFileSync(output, 'utf8').split('\n').filter(line => line.startsWith('plan=')).map(line => JSON.parse(line.slice(5)));
   assert.deepEqual(plans.map(item => item.version), ['1.0.1-preview.1', '1.0.1']);
 });
+
+test('a timestamp preview adapter retains installed-client discovery while core owns versions', async t => {
+  const { cwd, git, commit, plan } = fixture(t);
+  const file = resolve(cwd, '.release/app.json'), unit = JSON.parse(readFileSync(file));
+  unit.type = 'assets'; unit.flow = 'channels'; unit.preview_tag_compatibility = 'timestamp'; writeFileSync(file, JSON.stringify(unit) + '\n');
+  commit('feat(app): add export');
+  const { previewCompatibilityPlan } = await import('../src/tags.mjs');
+  const first = await plan(true), timestamp = git('log', '-1', '--format=%ct');
+  const compatible = previewCompatibilityPlan(first, timestamp);
+  assert.match(compatible.tag, /^app-v1\.1\.0\.[1-9][0-9]*-[a-f0-9]{7}$/);
+  assert.ok(compatible.notes.includes('/compare/app-v1.0.0...' + compatible.tag), compatible.notes);
+  delete compatible.type; // Historical annotations predate typed delivery.
+  git('tag', '-a', compatible.tag, '-m', JSON.stringify(compatible));
+  const retry = await plan(true);
+  assert.equal(retry.status, 'exists');
+  assert.equal(retry.tag, first.tag); assert.equal(retry.version, first.version);
+  const recovered = previewCompatibilityPlan(retry, timestamp);
+  for (const key of ['tag', 'version', 'semantic_tag', 'semantic_version', 'notes', 'channel']) assert.equal(recovered[key], compatible[key]);
+  const { createTag } = await import('../src/tags.mjs');
+  const { verifyRemoteSource } = await import('../src/contract.mjs');
+  const options = { cwd, token: 'fixture', fetchImpl: async (url, { method }) => {
+    assert.equal(method, 'GET');
+    return Response.json(url.includes('/git/ref/') ? { object: { type: 'tag', sha: git('rev-parse', compatible.tag) } }
+      : { message: JSON.stringify(compatible), object: { type: 'commit', sha: compatible.source_sha } });
+  } };
+  const existing = await createTag(recovered, options);
+  assert.equal(existing.created, false);
+  await verifyRemoteSource({ ...existing, flow: 'channels' }, { ...options, timestampPreview: true });
+  const qa = repository => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../src/source.mjs', import.meta.url))],
+    { cwd, stdio: 'pipe', env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repository, GITHUB_SHA: first.source_sha,
+      GITHUB_REF_TYPE: 'branch', RELEASE_MANIFEST: '.release/app.json' } }));
+  assert.equal(qa(first.repository).version, first.version);
+  assert.throws(() => qa('another/repo'), /Unexpected preview origin/);
+  compatible.manifest_sha = 'f'.repeat(64);
+  await assert.rejects(createTag(recovered, options), /historical preview policy/);
+  commit('fix(app): preserve selection');
+  const second = await plan(true);
+  assert.equal(second.version, '1.1.0-preview.2');
+  assert.equal(second.previous_tag, first.tag);
+  const next = previewCompatibilityPlan(second, git('log', '-1', '--format=%ct'));
+  assert.ok(next.notes.includes('/compare/' + compatible.tag + '...' + next.tag), next.notes);
+  assert.equal((await plan(false)).version, '1.1.0');
+  assert.equal(git('tag', '--list', '*-preview.*'), '');
+});
+
+test('channel action emits the installed-client identity only for opt-in main previews', t => {
+  const { cwd, git, commit } = fixture(t);
+  const file = resolve(cwd, '.release/app.json');
+  const unit = { ...JSON.parse(readFileSync(file)), flow: 'channels', type: 'assets', preview_tag_compatibility: 'timestamp' };
+  writeFileSync(file, JSON.stringify(unit));
+  const sha = commit('fix(app): keep preview clients compatible');
+  const timestamp = git('log', '-1', '--format=%ct', sha);
+  function dryRun(branch, source = sha) {
+    const output = resolve(cwd, '.git', branch + '-output');
+    execFileSync(process.execPath, [fileURLToPath(new URL('../src/action.mjs', import.meta.url))], { cwd,
+      env: { ...process.env, GITHUB_SHA: source, GITHUB_REPOSITORY: 'fixture/app', GITHUB_EVENT_NAME: 'workflow_dispatch',
+        GITHUB_REF_NAME: branch, GITHUB_REF_TYPE: 'branch', GITHUB_OUTPUT: output, RELEASE_DRY_RUN: 'true',
+        RELEASE_MANIFEST_DIRECTORY: '.release', RELEASE_RECEIPT_FILE: output + '.json',
+        RELEASE_TAG_TOKEN: '', GH_TOKEN: '', GITHUB_TOKEN: '' }, stdio: 'pipe' });
+    const fields = Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => {
+      const i = line.indexOf('=');
+      return [line.slice(0, i), line.slice(i + 1)];
+    }));
+    return { ...fields, plan: JSON.parse(fields.plan) };
+  }
+  const preview = dryRun('main');
+  assert.equal(preview.channel, 'preview');
+  assert.equal(preview.plan.channel, 'timestamp');
+  assert.equal(preview.plan.semantic_tag, 'app-v1.0.1-preview.1');
+  assert.equal(preview.tag, `app-v1.0.1.${timestamp}-${sha.slice(0, 7)}`);
+  const stable = dryRun('release');
+  assert.equal(stable.tag, 'app-v1.0.1');
+  assert.equal(stable.plan.channel, 'stable');
+  assert.equal(stable.plan.semantic_tag, undefined);
+  assert.equal(git('tag', '--list'), 'app-v1.0.0');
+  delete unit.flow;
+  writeFileSync(file, JSON.stringify(unit));
+  const legacy = commit('fix(app): prevent unsupported legacy delivery');
+  assert.throws(() => dryRun('main', legacy), /Timestamp preview delivery requires flow: channels/);
+  assert.equal(git('tag', '--list'), 'app-v1.0.0');
+  for (const patch of [{ type: 'image' }, { prerelease: undefined }, { preview_tag_compatibility: 'unknown' }]) {
+    assert.throws(() => validateUnit({ ...unit, ...patch }));
+  }
+});
