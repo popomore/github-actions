@@ -87,8 +87,10 @@ function hasPreviewPlan(cwd, tag, unit) {
 function releaseTargets(cwd, checkout, eventName, event, units, paths) {
   const ref = event.ref ?? '';
   const eligible = units.filter(({ unit }) => eventName === 'workflow_dispatch'
-    || (eventName === 'push' && ((ref === `refs/heads/${unit.branch}` && unit.auto_on_main)
-      || (unit.flow === 'channels' && ref === 'refs/heads/release' && unit.auto_on_release === true))));
+    || (eventName === 'push' && (
+      (ref === `refs/heads/${unit.branch}` && (unit.auto_on_main || (unit.flow === 'channels' && unit.auto_on_release === true)))
+      || (unit.flow === 'channels' && ref === 'refs/heads/release' && unit.auto_on_release === true)
+    )));
   if (!paths) return eligible.map(({ unit }) => unit.unit);
 
   const history = new Map();
@@ -96,7 +98,7 @@ function releaseTargets(cwd, checkout, eventName, event, units, paths) {
     const manifestPath = stripLeadingDotSegments(path);
     const matches = matchPaths(unit.paths ?? ['**'], unit.ignore);
     if (paths.includes(manifestPath) || paths.some(matches)) return true;
-    const promoted = unit.flow === 'channels' && ref === 'refs/heads/release';
+    const promoted = unit.flow === 'channels' && (ref === 'refs/heads/release' || (!unit.auto_on_main && unit.auto_on_release === true));
     const base = releaseBase(cwd, checkout, promoted ? { ...unit, prerelease: undefined } : unit);
     if (!history.has(base)) {
       const range = base ? `${base}..${checkout}` : checkout;

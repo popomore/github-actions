@@ -229,3 +229,43 @@ test('invalid committed policy and a mismatched checkout fail selection', t => {
   f.commit('test: invalid CI rule');
   assert.throws(() => f.select('workflow_dispatch', {}), /nonempty paths/);
 });
+
+test('channels units with auto_on_main false and auto_on_release true are selected on main push when unit paths change', t => {
+  const f = fixture(t);
+  f.writeJson(`${manifestDirectory}/studio.json`, {
+    schema: 1,
+    unit: 'studio',
+    type: 'image',
+    branch: 'main',
+    flow: 'channels',
+    prerelease: 'preview',
+    auto_on_main: false,
+    auto_on_release: true,
+    versioning: 'semantic-release',
+    tag_prefix: 'studio-v',
+    paths: ['studio/**'],
+  });
+  f.writeJson(`${manifestDirectory}/manual-channels.json`, {
+    schema: 1,
+    unit: 'manual-channels',
+    type: 'image',
+    branch: 'main',
+    flow: 'channels',
+    prerelease: 'preview',
+    auto_on_main: false,
+    auto_on_release: false,
+    versioning: 'semantic-release',
+    tag_prefix: 'manual-v',
+    paths: ['manual/**'],
+  });
+  const tagged = f.commit('chore: add channel units');
+  f.git('tag', '-a', 'studio-v1.0.0', tagged, '-m', 'stable');
+  f.write('studio/app.ts');
+  f.write('manual/app.ts');
+  const changed = f.commit('feat: update studio and manual');
+  assert.deepEqual(f.push(tagged).release, ['studio']);
+  f.git('tag', '-a', 'studio-v1.1.0', changed, '-m', 'stable');
+  f.write('README.md');
+  f.commit('docs: update readme');
+  assert.deepEqual(f.push(changed).release, []);
+});
