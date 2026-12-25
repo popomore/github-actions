@@ -2,8 +2,12 @@ name: Release assets
 description: Deliver one source-bound assets release, including its configured preparation, consumption and verification.
 inputs:
   plan:
-    description: JSON release plan resolved from the annotated tag by release-source.
-    required: true
+    description: Optional JSON release plan. Omit on tag push when supplying manifest to resolve directly from the annotated tag.
+  manifest:
+    description: Optional source-controlled unit manifest path used to resolve the plan directly from the annotated tag.
+  tag:
+    description: Optional annotated release tag; defaults to the triggering tag on tag push.
+    default: ''
   files:
     description: Optional JSON array of explicit built files; defaults to the source delivery policy.
   check-existing:
@@ -53,6 +57,8 @@ runs:
         RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
         RELEASE_TYPE: assets
         RELEASE_PLAN: ${{ inputs.plan }}
+        RELEASE_MANIFEST: ${{ inputs.manifest }}
+        RELEASE_TAG: ${{ inputs.tag }}
         RELEASE_FILES: ${{ inputs.files }}
         RELEASE_CHECK_EXISTING: ${{ inputs.check-existing }}
         RELEASE_NOTES_FILE: ${{ inputs.notes-file }}

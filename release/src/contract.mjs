@@ -76,7 +76,6 @@ export function resolveSource({ manifest, manifestPath, tag, sha, event, refType
   const identity = parseSemanticTag(safeTag(tag), manifest.tag_prefix ?? 'v');
   const preview = identity.channel === 'prerelease';
   const branch = manifest.flow === 'channels' && !preview ? 'release' : manifest.branch ?? 'main';
-  if (manifest.flow === 'channels' && preview && !manual) throw new Error('Preview identity tags are not delivery events');
   if (identity.channel === 'prerelease' && manifest.prerelease !== 'preview') throw new Error('Unit does not declare a preview channel');
   if (git(cwd, 'cat-file', '-t', `refs/tags/${tag}`) !== 'tag') throw new Error('Expected an annotated tag');
   const sourceSha = fullSha(git(cwd, 'rev-parse', `refs/tags/${tag}^{commit}`));

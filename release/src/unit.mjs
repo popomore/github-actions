@@ -22,6 +22,7 @@ export function validateUnit(unit) {
   if (unit.flow !== undefined && unit.flow !== 'channels') throw new Error('Unsupported release flow');
   if (unit.flow === 'channels' && (unit.branch !== 'main' || unit.prerelease !== 'preview'
       || (unit.auto_on_release !== undefined && typeof unit.auto_on_release !== 'boolean'))) throw new Error('Invalid channel policy');
+  if (unit.promote_to_release !== undefined && !['manual', 'auto'].includes(unit.promote_to_release)) throw new Error('Invalid promote_to_release policy');
   if (unit.prerelease !== undefined && unit.prerelease !== 'preview') throw new Error('Only the preview prerelease channel is supported');
   if (unit.preview_tag_compatibility !== undefined && (unit.preview_tag_compatibility !== 'timestamp' ||
       unit.prerelease !== 'preview' || unit.type !== 'assets')) throw new Error('Timestamp previews require an assets unit with previews');
@@ -29,6 +30,11 @@ export function validateUnit(unit) {
   if (unit.ignore !== undefined && !Array.isArray(unit.ignore)) throw new Error('Release ignore must be a list');
   (unit.paths ?? ['**']).forEach(pathPattern); (unit.ignore ?? []).forEach(pathPattern);
   return unit;
+}
+export function shouldPromoteRelease(unit) {
+  if (unit.flow !== 'channels' || unit.auto_on_release !== true) return false;
+  if (unit.promote_to_release !== undefined) return unit.promote_to_release === 'auto';
+  return unit.auto_on_main === false;
 }
 export function releaseRoute(unit, branch) {
   // Historical manifests remain readable for planning and immutable tag recovery.

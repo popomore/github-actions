@@ -2,8 +2,12 @@ name: Release Cloudflare Worker
 description: Deliver one source-bound Cloudflare Worker release, including its configured preparation, consumption and verification.
 inputs:
   plan:
-    description: JSON release plan resolved from the annotated tag by release-source.
-    required: true
+    description: Optional JSON release plan. Omit on tag push when supplying manifest to resolve directly from the annotated tag.
+  manifest:
+    description: Optional source-controlled unit manifest path used to resolve the plan directly from the annotated tag.
+  tag:
+    description: Optional annotated release tag; defaults to the triggering tag on tag push.
+    default: ''
   worker:
     description: Exact source target name. Required for worker_mode named and forbidden for batch delivery.
     default: ''
@@ -39,6 +43,8 @@ runs:
         RELEASE_TYPE: cloudflare-worker
         RELEASE_WORKER_NAME: ${{ inputs.worker }}
         RELEASE_PLAN: ${{ inputs.plan }}
+        RELEASE_MANIFEST: ${{ inputs.manifest }}
+        RELEASE_TAG: ${{ inputs.tag }}
         RELEASE_DRY_RUN: ${{ inputs.dry-run }}
         RELEASE_TOKEN: ${{ inputs.token }}
         RELEASE_SOURCE_TOKEN: ${{ inputs.source-token }}

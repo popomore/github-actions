@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseSemanticTag, validatePlan, verifyCheckout, verifyRemoteSource, readUnit, sourcePath, git, digest, artifactVersion } from '../contract.mjs';
+import { parseSemanticTag, validatePlan, verifyCheckout, verifyRemoteSource, readUnit, resolveSource, sourcePath, git, digest, artifactVersion } from '../contract.mjs';
 import { artifacts, command, inside } from './files.mjs';
 import { publishAssets, inspectRelease } from './assets.mjs';
 import { formatError } from './github.mjs';
@@ -106,13 +106,30 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
       || !Array.isArray(result.checks) || !result.checks.length || result.checks.some(row => typeof row.name !== 'string' || !row.name || row.passed !== true))) throw new Error('Runtime verification requires an observed revision and passing business checks');
   return result;
 }
-export async function deliver({ type, workerName = '', plan: inputPlan, planFile, files: selectedFiles, repository: repositoryOverride, notes: noteOverride, draftOnly = false, checkExisting = false, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
+export async function deliver({ type, workerName = '', plan: inputPlan, planFile, manifest: manifestPath, tag: inputTag, files: selectedFiles, repository: repositoryOverride, notes: noteOverride, draftOnly = false, checkExisting = false, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
   if (!['assets', 'npm', 'python', 'image', 'cloudflare-worker'].includes(type)) throw new Error('Unsupported delivery type');
-  // The plan is the identity resolved by the release-source step (or its receipt
-  // file). It is re-validated against the checkout and the source manifest here;
-  // no checksum-bound transport is needed because the tag itself is the record.
+  // The plan is either passed directly or resolved directly from the annotated
+  // release tag and source manifest (no separate release-source step required).
   if (workerName && type !== 'cloudflare-worker') throw new Error('Worker selection requires Worker delivery');
-  const plan = validatePlan(planFile ? JSON.parse(readFileSync(planFile, 'utf8')) : inputPlan);
+  let rawPlan = planFile ? JSON.parse(readFileSync(planFile, 'utf8')) : inputPlan;
+  if (!rawPlan) {
+    if (!manifestPath) throw new Error('Provide plan or manifest to resolve the release plan');
+    const resolvedUnit = readUnit(cwd, env.GITHUB_SHA, manifestPath);
+    const effectiveTag = inputTag || (env.GITHUB_REF_TYPE === 'tag' ? env.GITHUB_REF_NAME : '');
+    rawPlan = resolveSource({
+      manifest: { ...resolvedUnit.unit, manifestSha: resolvedUnit.manifestSha },
+      manifestPath,
+      tag: effectiveTag,
+      sha: env.GITHUB_SHA,
+      event: env.GITHUB_EVENT_NAME,
+      refType: env.GITHUB_REF_TYPE,
+      refName: env.GITHUB_REF_NAME,
+      dryRun,
+      repository: env.GITHUB_REPOSITORY,
+      cwd,
+    });
+  }
+  const plan = validatePlan(rawPlan);
   verifyCheckout(plan, cwd, env, { dryRun });
   const { unit, manifestSha } = readUnit(cwd, plan.source_sha, plan.manifest_path);
   if (plan.type && unit.type !== plan.type) throw new Error('Adapter type differs from the release plan');
@@ -160,7 +177,7 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
   };
   try {
     if (!dryRun) {
-      let ref = `refs/tags/${plan.tag}`;
+      const allowedRefs = [`refs/tags/${plan.tag}`];
       if (unit.flow === 'channels') {
         const preview = plan.channel === 'prerelease';
         const identity = parseSemanticTag(plan.tag, unit.tag_prefix);
@@ -168,10 +185,13 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
             identity.version !== plan.version || identity.channel !== plan.channel) throw new Error('Invalid channel identity');
         if (preview) {
           if (!unit.auto_on_main) throw new Error('Preview is paused');
-          ref = 'refs/heads/main';
+          if (env.GITHUB_REF === `refs/tags/${plan.tag}`) {
+            git(cwd, 'merge-base', '--is-ancestor', plan.source_sha, `refs/remotes/origin/${unit.branch ?? 'main'}`);
+          }
+          allowedRefs.push(`refs/heads/${unit.branch ?? 'main'}`);
         } else git(cwd, 'merge-base', '--is-ancestor', plan.source_sha, 'refs/remotes/origin/release');
       }
-      if (env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== ref) throw new Error('Delivery requires the original tag push event');
+      if (env.GITHUB_EVENT_NAME !== 'push' || !allowedRefs.includes(env.GITHUB_REF)) throw new Error('Delivery requires the original tag push event');
       await verifyRemoteSource({ ...plan, flow: unit.flow }, { token: sourceToken, apiUrl: env.GITHUB_API_URL, fetchImpl, cwd });
     }
     if (imagePreflight === 'true') {
@@ -255,6 +275,7 @@ export async function main(env = process.env) {
   const dryRun = env.RELEASE_DRY_RUN || 'true';
   if (!['true', 'false'].includes(dryRun)) throw new Error('dry-run must be boolean');
   return deliver({ type: env.RELEASE_TYPE, workerName: env.RELEASE_WORKER_NAME, planFile: env.RELEASE_PLAN_FILE, plan: env.RELEASE_PLAN ? JSON.parse(env.RELEASE_PLAN) : undefined,
+    manifest: env.RELEASE_MANIFEST || undefined, tag: env.RELEASE_TAG || undefined,
     files: env.RELEASE_FILES ? JSON.parse(env.RELEASE_FILES) : undefined, repository: env.RELEASE_REPOSITORY || undefined, draftOnly: env.RELEASE_DRAFT_ONLY === 'true', notes: env.RELEASE_NOTES_FILE ? readFileSync(env.RELEASE_NOTES_FILE, 'utf8') : undefined, checkExisting: env.RELEASE_CHECK_EXISTING === 'true', dryRun: dryRun === 'true', token: env.RELEASE_TOKEN,
     sourceToken: env.RELEASE_SOURCE_TOKEN || env.RELEASE_TOKEN, gitopsToken: env.RELEASE_GITOPS_TOKEN, receiptFile: env.RELEASE_RECEIPT_FILE, env });
 }

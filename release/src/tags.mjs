@@ -74,3 +74,39 @@ export async function verifyBranchTip({ repository, branch, sourceSha }, { token
   const result = await response.json();
   if (result.object?.type !== 'commit' || result.object.sha !== sourceSha) throw new Error('Branch advanced after planning; use the newer source');
 }
+
+export async function fastForwardBranch({ repository, branch = 'release', sourceSha }, { token, apiUrl = 'https://api.github.com', fetchImpl = fetch }) {
+  if (!token) throw new Error('A dedicated RELEASE_TAG_TOKEN is required to promote the release branch');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !/^[\w./-]+$/.test(branch) || branch.startsWith('-') || branch.includes('..') || !/^[a-f0-9]{40}$/.test(sourceSha)) {
+    throw new Error('Invalid branch promotion parameters');
+  }
+  const base = apiUrl.replace(/\/+$/, '');
+  const api = async (path, method = 'GET', body) => {
+    const response = await fetchImpl(`${base}/repos/${repository}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    if (!response.ok) { const error = new Error(`GitHub branch promotion failed (${response.status})`); error.status = response.status; throw error; }
+    return response.json();
+  };
+  const encoded = encodeURIComponent(branch).replaceAll('%2F', '/');
+  let existing;
+  try { existing = await api(`/git/ref/heads/${encoded}`); }
+  catch (error) {
+    if (error.status !== 404) throw error;
+    try {
+      await api('/git/refs', 'POST', { ref: `refs/heads/${branch}`, sha: sourceSha });
+      return { status: 'created', branch, sha: sourceSha };
+    } catch (createError) {
+      if (createError.status !== 422) throw createError;
+      const raced = await api(`/git/ref/heads/${encoded}`);
+      if (raced.object?.sha === sourceSha) return { status: 'unchanged', branch, sha: sourceSha };
+      throw createError;
+    }
+  }
+  const currentSha = existing.object?.sha;
+  if (currentSha === sourceSha) return { status: 'unchanged', branch, sha: sourceSha };
+  await api(`/git/refs/heads/${encoded}`, 'PATCH', { sha: sourceSha, force: false });
+  return { status: 'fast-forwarded', branch, from: currentSha, sha: sourceSha };
+}

@@ -109,7 +109,8 @@ for (const timestamp of [false, true]) {
     for (const dry of ['true', 'false']) {
       const push = f.run({ ...env, GITHUB_EVENT_NAME: 'push', GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: plan.tag,
         GITHUB_SHA: sha, RELEASE_DRY_RUN: dry });
-      assert.notEqual(push.status, 0);
+      if (timestamp) assert.notEqual(push.status, 0);
+      else assert.equal(push.status, 0, push.stderr);
     }
   });
 }

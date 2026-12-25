@@ -1,4 +1,4 @@
-import { git, gitPaths, matchPaths, readReleaseUnits, readTreeJson } from '../release/src/unit.mjs';
+import { git, gitPaths, matchPaths, readReleaseUnits, readTreeJson, shouldPromoteRelease } from '../release/src/unit.mjs';
 
 const commitSha = /^[a-f0-9]{40}$/;
 const targetName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -154,7 +154,7 @@ function releaseTargets(cwd, checkout, eventName, event, units, paths) {
   const ref = event.ref ?? '';
   const eligible = units.filter(({ unit }) => eventName === 'workflow_dispatch'
     || (eventName === 'push' && (
-      (ref === `refs/heads/${unit.branch}` && (unit.auto_on_main || (unit.flow === 'channels' && unit.auto_on_release === true)))
+      (ref === `refs/heads/${unit.branch}` && (unit.auto_on_main || shouldPromoteRelease(unit)))
       || (unit.flow === 'channels' && ref === 'refs/heads/release' && unit.auto_on_release === true)
     )));
   if (!paths) return eligible.map(({ unit }) => unit.unit);
@@ -164,7 +164,7 @@ function releaseTargets(cwd, checkout, eventName, event, units, paths) {
     const manifestPath = stripLeadingDotSegments(path);
     const matches = matchPaths(unit.paths ?? ['**'], unit.ignore);
     if (paths.includes(manifestPath) || paths.some(matches)) return true;
-    const promoted = unit.flow === 'channels' && (ref === 'refs/heads/release' || (!unit.auto_on_main && unit.auto_on_release === true));
+    const promoted = unit.flow === 'channels' && (ref === 'refs/heads/release' || (!unit.auto_on_main && shouldPromoteRelease(unit)));
     const base = releaseBase(cwd, checkout, promoted ? { ...unit, prerelease: undefined } : unit);
     if (!history.has(base)) {
       const range = base ? `${base}..${checkout}` : checkout;
