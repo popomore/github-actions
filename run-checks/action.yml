@@ -1,0 +1,39 @@
+name: Run checks
+description: Run sequential setup and bounded-concurrency timed checks with pluggable language presets and structured schema 1 reports.
+inputs:
+  working-directory:
+    description: Command working directory.
+    default: .
+  setup:
+    description: JSON array of setup commands ({name, command}) run sequentially before checks.
+    default: '[]'
+  checks:
+    description: Optional JSON array of check commands ({name, command}); commands must be trusted workflow code.
+    default: ''
+  extra-checks:
+    description: Optional JSON array of additional check commands appended after preset or explicit checks.
+    default: '[]'
+  preset:
+    description: Optional built-in language preset (node, python, or rust).
+    default: ''
+  preset-options:
+    description: Optional JSON object of preset-specific options (e.g. package-filter, build-command, install-command, installer, task, clippy-args, test-command).
+    default: '{}'
+  parallelism:
+    description: Maximum simultaneous checks within this job, from 1 to 8.
+    default: '1'
+  report-file:
+    description: Schema 1 JSON report output path, relative to the job working directory.
+    default: checks-report.json
+  title:
+    description: Report heading rendered in Job Summary.
+    default: Checks
+  context:
+    description: Additional non-secret report context as a JSON object.
+    default: '{}'
+outputs:
+  report-file:
+    description: Absolute path to the structured schema 1 report JSON file.
+runs:
+  using: node24
+  main: action.mjs

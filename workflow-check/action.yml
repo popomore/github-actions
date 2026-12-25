@@ -1,0 +1,40 @@
+name: Workflow check
+description: Validate GitHub Actions workflow naming, SHA pinning, path-filtering policies, and run checksum-pinned actionlint.
+inputs:
+  workflows-dir:
+    description: Repository-relative directory containing workflow YAML files.
+    default: .github/workflows
+  actions-dir:
+    description: Optional repository-relative directory containing composite/JS Actions to validate.
+    default: .github/actions
+  paths-policy:
+    description: Optional repository-relative JSON path coverage policy (defaults to .github/ci-paths.json if present).
+    default: ''
+  paths-policy-json:
+    description: Optional inline JSON path coverage policy; mutually exclusive with paths-policy.
+    default: ''
+  require-closed-cancel:
+    description: Require closed in pull_request.types, cancel-in-progress concurrency, and closed guards on path-filtered workflows.
+    default: 'true'
+  check-naming:
+    description: Enforce organization workflow naming and manual-only Test workflow rules.
+    default: 'true'
+  check-references:
+    description: Enforce full 40-char SHA pinning on third-party Actions and valid local/self-repository references.
+    default: 'true'
+  run-actionlint:
+    description: Install checksum-pinned actionlint and lint all workflows (with $/ self-reference compatibility).
+    default: 'true'
+  actionlint-version:
+    description: Pinned official actionlint release version from versions.json.
+    default: '1.7.12'
+outputs:
+  workflows-checked:
+    description: JSON array of validated path-filtered workflow filenames.
+  validated-cases:
+    description: Number of path coverage policy cases and ignored samples validated.
+  actionlint-version:
+    description: Verified actionlint version when run-actionlint is enabled.
+runs:
+  using: node24
+  main: action.mjs
