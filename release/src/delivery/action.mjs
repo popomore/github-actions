@@ -185,7 +185,9 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
             identity.version !== plan.version || identity.channel !== plan.channel) throw new Error('Invalid channel identity');
         if (preview) {
           if (!unit.auto_on_main) throw new Error('Preview is paused');
-          git(cwd, 'merge-base', '--is-ancestor', plan.source_sha, `refs/remotes/origin/${unit.branch ?? 'main'}`);
+          if (env.GITHUB_REF === `refs/tags/${plan.tag}`) {
+            git(cwd, 'merge-base', '--is-ancestor', plan.source_sha, `refs/remotes/origin/${unit.branch ?? 'main'}`);
+          }
           allowedRefs.push(`refs/heads/${unit.branch ?? 'main'}`);
         } else git(cwd, 'merge-base', '--is-ancestor', plan.source_sha, 'refs/remotes/origin/release');
       }

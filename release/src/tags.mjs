@@ -95,8 +95,15 @@ export async function fastForwardBranch({ repository, branch = 'release', source
   try { existing = await api(`/git/ref/heads/${encoded}`); }
   catch (error) {
     if (error.status !== 404) throw error;
-    await api('/git/refs', 'POST', { ref: `refs/heads/${branch}`, sha: sourceSha });
-    return { status: 'created', branch, sha: sourceSha };
+    try {
+      await api('/git/refs', 'POST', { ref: `refs/heads/${branch}`, sha: sourceSha });
+      return { status: 'created', branch, sha: sourceSha };
+    } catch (createError) {
+      if (createError.status !== 422) throw createError;
+      const raced = await api(`/git/ref/heads/${encoded}`);
+      if (raced.object?.sha === sourceSha) return { status: 'unchanged', branch, sha: sourceSha };
+      throw createError;
+    }
   }
   const currentSha = existing.object?.sha;
   if (currentSha === sourceSha) return { status: 'unchanged', branch, sha: sourceSha };

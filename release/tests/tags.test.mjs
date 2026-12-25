@@ -79,6 +79,18 @@ test('fastForwardBranch creates, fast-forwards, and stays idempotent without for
   assert.deepEqual(await fastForwardBranch({ repository: 'fixture/app', sourceSha: sha1 }, { token: 't', fetchImpl }), { status: 'unchanged', branch: 'release', sha: sha1 });
   assert.deepEqual(await fastForwardBranch({ repository: 'fixture/app', sourceSha: sha2 }, { token: 't', fetchImpl }), { status: 'fast-forwarded', branch: 'release', from: sha1, sha: sha2 });
   assert.deepEqual(forceFlags, [false]);
+  // Concurrent branch creation race (POST 422 -> re-read matches sourceSha -> unchanged)
+  let raceReads = 0;
+  const raceFetch = async (url, options = {}) => {
+    const method = options.method || 'GET';
+    if (method === 'GET') {
+      raceReads++;
+      return raceReads === 1 ? new Response('{}', { status: 404 }) : new Response(JSON.stringify({ object: { type: 'commit', sha: sha1 } }));
+    }
+    if (method === 'POST') return new Response('{}', { status: 422 });
+    throw new Error('Unexpected ' + method);
+  };
+  assert.deepEqual(await fastForwardBranch({ repository: 'fixture/app', sourceSha: sha1 }, { token: 't', fetchImpl: raceFetch }), { status: 'unchanged', branch: 'release', sha: sha1 });
   await assert.rejects(fastForwardBranch({ repository: 'fixture/app', sourceSha: sha2 }, { token: '', fetchImpl }), /RELEASE_TAG_TOKEN/);
   // Orthogonal promote_to_release policy
   const baseUnit = { schema: 1, unit: 'app', type: 'assets', versioning: 'semantic-release', branch: 'main', tag_prefix: 'v', flow: 'channels', prerelease: 'preview', auto_on_main: true, auto_on_release: true };
