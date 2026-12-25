@@ -18,7 +18,13 @@ inputs:
     description: Plan without GitHub writes; PR validation needs no release token.
     default: 'true'
   tag-token:
-    description: Dedicated App/PAT for tag-push workflows; no GITHUB_TOKEN fallback.
+    description: Dedicated App/PAT for tag-push workflows and automatic release branch promotion; no GITHUB_TOKEN fallback for stable or branch promotion.
+  sync-release-branch:
+    description: Fast-forward the release branch on default-branch push when any selected unit enables automatic promotion.
+    default: 'true'
+  release-branch:
+    description: Target release branch name for automatic promotion.
+    default: release
   receipt-file:
     description: Optional receipt path.
 outputs:
@@ -52,6 +58,9 @@ outputs:
   created:
     description: Whether a tag was created.
     value: ${{ steps.release.outputs.created }}
+  release-branch-synced:
+    description: Whether the release branch was created or fast-forwarded.
+    value: ${{ steps.release.outputs.release-branch-synced }}
   source-sha:
     description: Exact checked-out source SHA.
     value: ${{ steps.release.outputs.source-sha }}
@@ -99,6 +108,8 @@ runs:
         RELEASE_EXCLUDE_UNITS: ${{ inputs.exclude-units }}
         RELEASE_DRY_RUN: ${{ inputs.dry-run }}
         RELEASE_TAG_TOKEN: ${{ inputs.tag-token }}
+        RELEASE_SYNC_RELEASE_BRANCH: ${{ inputs.sync-release-branch }}
+        RELEASE_RELEASE_BRANCH: ${{ inputs.release-branch }}
         RELEASE_RECEIPT_FILE: ${{ inputs.receipt-file }}
         RELEASE_IMPLEMENTATION_REF: ${{ github.action_ref }}
       run: node "$RELEASE_ACTION_ROOT/release/src/action.mjs"

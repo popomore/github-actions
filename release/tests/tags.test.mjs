@@ -49,3 +49,41 @@ test('compatibility annotation retains canonical version and remote verification
   await assert.rejects(createTag({ ...projected, channel: 'stable' }, options), /projection/);
   assert.equal(api.writes, 2);
 });
+
+test('fastForwardBranch creates, fast-forwards, and stays idempotent without force push', async () => {
+  const { fastForwardBranch } = await import('../src/tags.mjs');
+  const { shouldPromoteRelease, validateUnit } = await import('../src/unit.mjs');
+  let headSha = null;
+  let forceFlags = [];
+  const fetchImpl = async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    const method = options.method || 'GET';
+    if (path.endsWith('/git/ref/heads/release') && method === 'GET') {
+      return headSha ? new Response(JSON.stringify({ object: { type: 'commit', sha: headSha } }), { status: 200 }) : new Response('{}', { status: 404 });
+    }
+    if (path.endsWith('/git/refs') && method === 'POST') {
+      const body = JSON.parse(options.body);
+      headSha = body.sha;
+      return new Response(JSON.stringify({ ref: body.ref, object: { sha: headSha } }), { status: 201 });
+    }
+    if (path.endsWith('/git/refs/heads/release') && method === 'PATCH') {
+      const body = JSON.parse(options.body);
+      forceFlags.push(body.force);
+      headSha = body.sha;
+      return new Response(JSON.stringify({ object: { sha: headSha } }), { status: 200 });
+    }
+    throw new Error(`Unexpected ${method} ${path}`);
+  };
+  const sha1 = '1'.repeat(40), sha2 = '2'.repeat(40);
+  assert.deepEqual(await fastForwardBranch({ repository: 'fixture/app', sourceSha: sha1 }, { token: 't', fetchImpl }), { status: 'created', branch: 'release', sha: sha1 });
+  assert.deepEqual(await fastForwardBranch({ repository: 'fixture/app', sourceSha: sha1 }, { token: 't', fetchImpl }), { status: 'unchanged', branch: 'release', sha: sha1 });
+  assert.deepEqual(await fastForwardBranch({ repository: 'fixture/app', sourceSha: sha2 }, { token: 't', fetchImpl }), { status: 'fast-forwarded', branch: 'release', from: sha1, sha: sha2 });
+  assert.deepEqual(forceFlags, [false]);
+  await assert.rejects(fastForwardBranch({ repository: 'fixture/app', sourceSha: sha2 }, { token: '', fetchImpl }), /RELEASE_TAG_TOKEN/);
+  // Orthogonal promote_to_release policy
+  const baseUnit = { schema: 1, unit: 'app', type: 'assets', versioning: 'semantic-release', branch: 'main', tag_prefix: 'v', flow: 'channels', prerelease: 'preview', auto_on_main: true, auto_on_release: true };
+  assert.equal(shouldPromoteRelease(validateUnit({ ...baseUnit, promote_to_release: 'manual' })), false);
+  assert.equal(shouldPromoteRelease(validateUnit({ ...baseUnit, promote_to_release: 'auto' })), true);
+  assert.equal(shouldPromoteRelease(validateUnit({ ...baseUnit, auto_on_main: false })), true);
+  assert.throws(() => validateUnit({ ...baseUnit, promote_to_release: 'always' }), /promote_to_release/);
+});

@@ -111,7 +111,7 @@ test('deliver publishes a draft for the resolved plan with runtime overrides', a
   assert.equal(inspect.exists, false); assert.equal(inspect.complete, false);
 });
 
-test('channel preview delivers its recorded plan only from main, never a preview tag push', async t => {
+test('channel preview delivers from a verified preview tag push (with auto tag resolution) and preserves main compatibility', async t => {
   const { deliver } = await import('../src/delivery/action.mjs');
   const { cwd, commit, git, tag } = fixture(t);
   const manifestPath = '.release/app.json';
@@ -119,23 +119,31 @@ test('channel preview delivers its recorded plan only from main, never a preview
   Object.assign(unit, { flow: 'channels', auto_on_main: true, prerelease: 'preview', delivery: { preview: { files: ['app/file'] } } });
   writeFileSync(resolve(cwd, manifestPath), JSON.stringify(unit));
   const sourceSha = commit('fix(app): verify preview');
+  git('update-ref', 'refs/remotes/origin/main', sourceSha);
   const plan = await planUnit({ cwd, manifestPath, sourceSha, repository: 'fixture/app', preview: true });
   await tag(plan);
   const message = git('for-each-ref', '--format=%(contents)', 'refs/tags/' + plan.tag);
   plan.tag_object_sha = git('rev-parse', 'refs/tags/' + plan.tag);
-  const env = { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sourceSha, GITHUB_REPOSITORY: 'fixture/app' };
+  const env = { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/' + plan.tag, GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: plan.tag, GITHUB_SHA: sourceSha, GITHUB_REPOSITORY: 'fixture/app' };
   let writes = 0;
-  const args = { type: 'assets', plan, cwd, env, dryRun: false, token: 'fixture',
-    fetchImpl: async url => new Response(JSON.stringify(url.includes('/git/ref/tags/') ?
-      { object: { type: 'tag', sha: plan.tag_object_sha } } : { object: { type: 'commit', sha: sourceSha }, message })),
-    publishers: { assets: async () => { writes++; return { published: true }; } } };
-  assert.equal((await deliver(args)).status, 'published');
+  const fetchImpl = async url => new Response(JSON.stringify(url.includes('/git/ref/tags/') ?
+    { object: { type: 'tag', sha: plan.tag_object_sha } } : { object: { type: 'commit', sha: sourceSha }, message }));
+  const publishers = { assets: async () => { writes++; return { published: true }; } };
+  // Resolve directly from the annotated preview tag without passing plan explicitly.
+  assert.equal((await deliver({ type: 'assets', manifest: manifestPath, cwd, env, dryRun: false, token: 'fixture', fetchImpl, publishers })).status, 'published');
+  assert.equal(writes, 1);
+  // Explicit plan still enforces type and remote plan integrity.
+  const args = { type: 'assets', plan, cwd, env, dryRun: false, token: 'fixture', fetchImpl, publishers };
   await assert.rejects(deliver({ ...args, type: 'image' }), /Adapter type/);
   await assert.rejects(deliver({ ...args, plan: { ...plan, notes: 'changed' } }), /Remote channel plan/);
-  env.GITHUB_REF = 'refs/tags/' + plan.tag;
-  await assert.rejects(deliver(args), /original tag push/);
-  assert.equal(writes, 1);
-  assert.throws(() => resolveSource({ manifest: unit, manifestPath, tag: plan.tag, sha: sourceSha, refType: 'tag', event: 'push', refName: plan.tag, cwd }), /identity tags/);
+  // Unrelated branch push is rejected.
+  await assert.rejects(deliver({ ...args, env: { ...env, GITHUB_REF: 'refs/heads/feature' } }), /original tag push/);
+  // Compatibility: main push with explicit plan remains accepted during migration.
+  assert.equal((await deliver({ ...args, env: { ...env, GITHUB_REF: 'refs/heads/main' } })).status, 'published');
+  assert.equal(writes, 2);
+  // resolveSource accepts a preview tag push reachable from main.
+  const resolved = resolveSource({ manifest: { ...unit, manifestSha: plan.manifest_sha }, manifestPath, tag: plan.tag, sha: sourceSha, refType: 'tag', event: 'push', refName: plan.tag, cwd });
+  assert.equal(resolved.channel, 'prerelease');
 });
 
 test('stable channel source must be reachable from release, not just main', async t => {
