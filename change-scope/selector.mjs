@@ -31,26 +31,92 @@ function eventDiff(cwd, eventName, event, sourceSha) {
   }
 }
 
+export async function changedPathsFromGitHubApi({
+  repository,
+  prNumber,
+  token,
+  apiUrl = 'https://api.github.com',
+  maxPages = 3,
+  timeoutMs = 15000,
+  fetchImpl = fetch,
+} = {}) {
+  if (!token || !repository || !prNumber) return null;
+  const base = String(apiUrl || 'https://api.github.com').replace(/\/+$/, '');
+  const paths = [];
+  const seen = new Set();
+  for (let page = 1; page <= maxPages; page++) {
+    const url = `${base}/repos/${repository}/pulls/${prNumber}/files?per_page=100&page=${page}`;
+    let data;
+    try {
+      const response = await fetchImpl(url, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'popomore-github-actions-change-scope',
+        },
+        signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined,
+      });
+      if (!response?.ok) return null;
+      data = await response.json();
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(data)) return null;
+    for (const entry of data) {
+      if (!entry || typeof entry !== 'object') return null;
+      for (const key of ['filename', 'previous_filename']) {
+        const value = entry[key];
+        if (typeof value === 'string' && value && !seen.has(value)) {
+          seen.add(value);
+          paths.push(value);
+        }
+      }
+    }
+    if (data.length < 100) return paths;
+  }
+  return null;
+}
+
 function ciTargets(config, configPath, paths) {
   if (!config || config.schema !== 1 || !config.targets || Array.isArray(config.targets)
       || typeof config.targets !== 'object' || !Object.keys(config.targets).length) {
     throw new Error('Expected a schema 1 CI configuration with named targets');
   }
   if (config.shared !== undefined && !Array.isArray(config.shared)) throw new Error('CI shared paths must be a list');
-  const relevant = matchPaths(['**'], config.ignore);
-  const shared = matchPaths([stripLeadingDotSegments(configPath), ...(config.shared ?? [])]);
-  const targets = Object.entries(config.targets).map(([name, paths]) => {
+  const ignored = config.ignore?.length ? matchPaths(config.ignore) : () => false;
+  const sharedPatterns = [...(configPath ? [stripLeadingDotSegments(configPath)] : []), ...(config.shared ?? [])];
+  const shared = sharedPatterns.length ? matchPaths(sharedPatterns) : () => false;
+  const targets = Object.entries(config.targets).map(([name, rule]) => {
     if (!targetName.test(name)) throw new Error(`Invalid CI target: ${name}`);
-    return { name, matches: matchPaths(paths) };
+    if (Array.isArray(rule)) {
+      return { name, owned: matchPaths(rule), matches: matchPaths(rule, config.ignore), explicitOverride: false };
+    }
+    if (rule && typeof rule === 'object' && Array.isArray(rule.paths)) {
+      return { name, owned: matchPaths(rule.paths), matches: matchPaths(rule.paths, rule.ignore), explicitOverride: true };
+    }
+    throw new Error(`Invalid CI target rule: ${name}`);
   });
   const all = targets.map(({ name }) => name);
   if (!paths || paths.some(shared)) return all;
 
   const selected = new Set();
-  for (const path of paths.filter(relevant)) {
-    const matching = targets.filter(({ matches }) => matches(path));
-    if (!matching.length) return all;
-    for (const { name } of matching) selected.add(name);
+  for (const path of paths) {
+    let ownedByExplicit = false;
+    let matchedAny = false;
+    for (const target of targets) {
+      if (target.explicitOverride && target.owned(path)) {
+        ownedByExplicit = true;
+        if (target.matches(path)) {
+          selected.add(target.name);
+          matchedAny = true;
+        }
+      } else if (!target.explicitOverride && !ignored(path) && target.matches(path)) {
+        selected.add(target.name);
+        matchedAny = true;
+      }
+    }
+    if (!ownedByExplicit && !matchedAny && !ignored(path)) return all;
   }
   return all.filter(name => selected.has(name));
 }
@@ -119,16 +185,38 @@ function releaseTargets(cwd, checkout, eventName, event, units, paths) {
   }).map(({ unit }) => unit.unit);
 }
 
-export function selectChanges({ cwd, sourceSha, eventName, event, ciConfig, manifest, manifestDirectory }) {
+export function routeReleaseUnits({ directory, release, excluded, reserved }) {
+  if (!reserved.length) return { release, excluded };
+  if (!directory || !Array.isArray(reserved) || reserved.some(name => typeof name !== 'string' || !name) || new Set(reserved).size !== reserved.length) {
+    throw new Error('Expected a manifest directory and a list of unique reserved units');
+  }
+  const known = new Set([...release, ...excluded]);
+  if (reserved.some(name => !known.has(name))) throw new Error('Unknown reserved release unit');
+  const separate = new Set(reserved);
+  return {
+    release: release.filter(name => !separate.has(name)),
+    excluded: [...excluded, ...release.filter(name => separate.has(name))],
+  };
+}
+
+export function selectChanges({ cwd, sourceSha, eventName, event, ciConfig, ciConfigJson, manifest, manifestDirectory, excludeUnits = '[]', apiPaths = null }) {
   if (!['pull_request', 'push', 'workflow_dispatch'].includes(eventName)) throw new Error(`Unsupported event: ${eventName}`);
-  if (!ciConfig && !manifest && !manifestDirectory) throw new Error('Configure CI targets or release units');
+  if (ciConfig && ciConfigJson) throw new Error('ci-config and ci-config-json are mutually exclusive');
+  if (!ciConfig && !ciConfigJson && !manifest && !manifestDirectory) throw new Error('Configure CI targets or release units');
   const checkout = git(cwd, 'rev-parse', 'HEAD');
   if (sourceSha !== checkout) throw new Error('Checkout differs from the workflow source SHA');
 
-  const { paths, reason } = eventDiff(cwd, eventName, event, checkout);
-  const ci = ciConfig ? ciTargets(readTreeJson(cwd, checkout, ciConfig), ciConfig, paths) : [];
+  const diff = Array.isArray(apiPaths)
+    ? { paths: apiPaths, reason: 'GitHub PR files API' }
+    : eventDiff(cwd, eventName, event, checkout);
+  const { paths, reason } = diff;
+  const loadedCiConfig = ciConfigJson ? JSON.parse(ciConfigJson) : ciConfig ? readTreeJson(cwd, checkout, ciConfig) : null;
+  const ci = loadedCiConfig ? ciTargets(loadedCiConfig, ciConfig || '', paths) : [];
   const units = manifest || manifestDirectory ? readReleaseUnits(cwd, checkout, manifest, manifestDirectory) : [];
-  const release = releaseTargets(cwd, checkout, eventName, event, units, paths);
-  const excluded = units.map(({ unit }) => unit.unit).filter(name => !release.includes(name));
+  const selectedRelease = releaseTargets(cwd, checkout, eventName, event, units, paths);
+  const baseExcluded = units.map(({ unit }) => unit.unit).filter(name => !selectedRelease.includes(name));
+  const reserved = typeof excludeUnits === 'string' ? JSON.parse(excludeUnits || '[]') : excludeUnits;
+  if (!Array.isArray(reserved)) throw new Error('exclude-units must be a JSON array');
+  const { release, excluded } = routeReleaseUnits({ directory: manifestDirectory, release: selectedRelease, excluded: baseExcluded, reserved });
   return { ci, release, excluded, reason };
 }
