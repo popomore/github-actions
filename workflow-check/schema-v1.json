@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CI path-filtering coverage policy v1",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string", "format": "uri-reference" },
+    "schema": { "const": 1 },
+    "version": { "const": 1 },
+    "ignored": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "workflows"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "workflows": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "exact": { "type": "boolean" }
+        }
+      }
+    },
+    "workspace_globs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["glob", "workflow"],
+        "properties": {
+          "glob": { "type": "string", "minLength": 1 },
+          "workflow": { "type": "string", "minLength": 1 },
+          "probe_file": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

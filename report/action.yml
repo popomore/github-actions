@@ -1,0 +1,72 @@
+name: Report and GitHub sync
+description: Render structured check reports to Job Summary or idempotently sync PRs, comments, and issues.
+inputs:
+  mode:
+    description: Target mode, one of summary, comment, issue, or pr.
+    default: summary
+  report-file:
+    description: Path to a schema 1 report JSON file; mutually exclusive with body-file, steps, and needs.
+    default: ''
+  body-file:
+    description: Path to a plain Markdown body file; mutually exclusive with report-file.
+    default: ''
+  steps:
+    description: Optional JSON string of steps context (toJSON(steps)) for summary fallback.
+    default: ''
+  needs:
+    description: Optional JSON string of needs context (toJSON(needs)) for cross-job summary fallback.
+    default: ''
+  title:
+    description: Heading for summary fallback, or title for issue/PR sync.
+    default: ''
+  context:
+    description: Optional JSON object of non-secret metadata displayed in summary mode.
+    default: '{}'
+  markdown-file:
+    description: Optional file path to also write rendered Markdown in summary mode.
+    default: ''
+  token:
+    description: GitHub token required for comment, issue, or pr mode.
+    default: ''
+  repository:
+    description: Target owner/repo; defaults to the current workflow repository.
+    default: ''
+  author:
+    description: Login of the bot/account owning managed comments, issues, or PRs.
+    default: github-actions[bot]
+  key:
+    description: Stable logical key identifying the managed comment, issue, or PR.
+    default: ''
+  number:
+    description: Target issue or PR number for comment mode; defaults to the triggering event number.
+    default: ''
+  active:
+    description: Whether the managed issue should stay open (true) or close as completed (false).
+    default: 'true'
+  labels:
+    description: JSON array of label names for issue mode.
+    default: '[]'
+  adopt:
+    description: Allow adopting a single unambiguous legacy issue matching title and labels.
+    default: 'false'
+  head:
+    description: Existing same-repository source branch for pr mode.
+    default: ''
+  base:
+    description: Target branch for pr mode.
+    default: main
+  draft:
+    description: Whether to open a new PR as draft in pr mode.
+    default: 'false'
+outputs:
+  action:
+    description: Performed operation (rendered, created, updated, unchanged, closed, reopened, no-changes, skipped-stale).
+  number:
+    description: Managed issue or PR number when applicable.
+  id:
+    description: Managed GitHub object ID when applicable.
+  url:
+    description: Managed GitHub HTML URL when applicable.
+runs:
+  using: node24
+  main: action.mjs
