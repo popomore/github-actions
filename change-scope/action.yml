@@ -3,10 +3,18 @@ description: Select CI jobs and release units from committed changes before buil
 inputs:
   ci-config:
     description: Repository-relative JSON file declaring CI targets and their paths.
+  ci-config-json:
+    description: Optional inline schema 1 CI configuration JSON; mutually exclusive with ci-config.
   manifest:
     description: Repository-relative release unit manifest.
   manifest-directory:
     description: Repository-relative directory of release units. Use this or manifest.
+  exclude-units:
+    description: JSON list of units reserved for separately gated jobs in manifest-directory mode.
+    default: '[]'
+  token:
+    description: Optional GitHub token used for PR changed-file API reads when only CI selection is requested.
+    default: ${{ github.token }}
 outputs:
   ci:
     description: JSON array of selected CI target names.

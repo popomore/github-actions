@@ -269,3 +269,72 @@ test('channels units with auto_on_main false and auto_on_release true are select
   f.commit('docs: update readme');
   assert.deepEqual(f.push(changed).release, []);
 });
+
+test('supports PR files API fast path, target-level ignore overrides, inline ci-config-json, and exclude-units routing', async t => {
+  const { changedPathsFromGitHubApi, selectChanges } = await import('./selector.mjs');
+  const f = fixture(t);
+  const head = f.git('rev-parse', 'HEAD');
+  // 1. PR files API fast path (handles renames and falls back on >= 300 files or HTTP error)
+  const apiPaths = await changedPathsFromGitHubApi({
+    repository: 'fixture/repo',
+    prNumber: 7,
+    token: 'tok',
+    fetchImpl: async () => new Response(JSON.stringify([
+      { filename: 'site/guide.md', previous_filename: 'docs/old.md' },
+    ])),
+  });
+  assert.deepEqual(apiPaths, ['site/guide.md', 'docs/old.md']);
+  assert.equal(await changedPathsFromGitHubApi({
+    repository: 'fixture/repo',
+    prNumber: 7,
+    token: 'tok',
+    fetchImpl: async () => new Response('{}', { status: 500 }),
+  }), null);
+  // 2. Inline ci-config-json + object target overriding top-level ignore
+  const inlinePolicy = JSON.stringify({
+    schema: 1,
+    ignore: ['**/*.md'],
+    targets: {
+      site: { paths: ['site/**'], ignore: ['site/drafts/**'] },
+      web: ['web/**'],
+    },
+  });
+  const selected = selectChanges({
+    cwd: f.cwd,
+    sourceSha: head,
+    eventName: 'pull_request',
+    event: { pull_request: { base: { sha: f.initial }, head: { sha: head } } },
+    ciConfigJson: inlinePolicy,
+    apiPaths,
+  });
+  assert.deepEqual(selected.ci, ['site']);
+  assert.equal(selected.reason, 'GitHub PR files API');
+  const draftOnly = selectChanges({
+    cwd: f.cwd,
+    sourceSha: head,
+    eventName: 'pull_request',
+    event: { pull_request: { base: { sha: f.initial }, head: { sha: head } } },
+    ciConfigJson: inlinePolicy,
+    apiPaths: ['site/drafts/wip.md'],
+  });
+  assert.deepEqual(draftOnly.ci, []);
+  // 3. exclude-units reserves separately gated units
+  const routed = selectChanges({
+    cwd: f.cwd,
+    sourceSha: head,
+    eventName: 'workflow_dispatch',
+    event: {},
+    manifestDirectory,
+    excludeUnits: '["web"]',
+  });
+  assert.ok(!routed.release.includes('web'));
+  assert.ok(routed.excluded.includes('web'));
+  assert.throws(() => selectChanges({
+    cwd: f.cwd,
+    sourceSha: head,
+    eventName: 'workflow_dispatch',
+    event: {},
+    manifestDirectory,
+    excludeUnits: '["unknown"]',
+  }), /Unknown reserved release unit/);
+});
