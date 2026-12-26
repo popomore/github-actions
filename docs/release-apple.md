@@ -1,11 +1,12 @@
-# macOS integration
+# Apple (macOS / iOS) integration
 
-`apple-macos-release` manages source verification, immutable plans, retained
-signed packages and publication gates. A product adapter supplies the actual
-macOS build, signing, notarization and distribution commands. The shared
-semantic engine supplies version decisions; this independent Action supplies
-the macOS release stages. See [release flow](release-flow.md) for composition
-and [version policy](versioning.md) for channel/version rules.
+`release-apple` manages source verification, immutable plans, retained
+signed packages and publication gates for macOS and iOS apps. A product adapter
+supplies the actual Apple build, signing, notarization, TestFlight or store
+distribution commands. The shared semantic engine supplies version decisions;
+this independent Action supplies the Apple release stages. See
+[release flow](release-flow.md) for composition and
+[version policy](versioning.md) for channel/version rules.
 
 ## Channel plans
 
@@ -80,7 +81,7 @@ jobs:
       branch: ${{ steps.plan.outputs.branch }}
     steps:
       - id: plan
-        uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+        uses: popomore/github-actions/release-apple@<full-commit-sha>
         with:
           phase: plan
           profile: preview-stable
@@ -96,7 +97,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+      - uses: popomore/github-actions/release-apple@<full-commit-sha>
         with:
           phase: build
           profile: preview-stable
@@ -117,7 +118,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: popomore/github-actions/apple-macos-release@<full-commit-sha>
+      - uses: popomore/github-actions/release-apple@<full-commit-sha>
         with:
           phase: publish
           profile: preview-stable
@@ -139,11 +140,12 @@ choice explicit and run all required checks before producing signed artifacts.
 
 ## Inputs and outputs
 
-The definitive schema is [`action.yml`](../apple-macos-release/action.yml).
+The definitive schema is [`action.yml`](../release-apple/action.yml).
 All phases use the same immutable Action SHA and matching configuration.
 
 | Inputs | Purpose |
 | --- | --- |
+| `platform` | `macos` (default) or `ios`. Exported as `APPLE_PLATFORM` to product adapter hooks. |
 | `phase` | `plan`, `build` or `publish`. |
 | `profile` | `preview-only` (default), `preview-stable` or `maintenance`. |
 | `source-mode`, `ci-workflow`, `ci-run-id` | Verified CI dispatch by default, or a declared checked-main-push entry. |
@@ -165,7 +167,7 @@ version. The product retains its original workflow identity and build counter.
 
 ## Product adapter
 
-Commit `.github/actions/apple-macos-release/action.yml` with three inputs:
+Commit `.github/actions/release-apple/action.yml` with three inputs:
 `phase` (required), `credentials` (default `{}`), and `settings` (default `{}`).
 Its composite steps implement these hooks:
 

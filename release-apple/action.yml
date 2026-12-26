@@ -1,6 +1,9 @@
-name: Apple macOS release
-description: Plan, retain signed packages, and publish one source-bound macOS release through a product adapter.
+name: Release Apple
+description: Plan, retain signed packages, and publish one source-bound Apple (macOS or iOS) release through a product adapter.
 inputs:
+  platform:
+    description: Target Apple platform (macos or ios).
+    default: macos
   registry-url:
     description: npm registry for tool bootstrap and engine dependencies; defaults to the GitHub-hosted runner registry.
     default: https://registry.npmjs.org/
@@ -26,10 +29,10 @@ inputs:
     description: The source-sha output of the original plan phase.
   plan-artifact:
     description: Unique plan artifact name in this workflow.
-    default: apple-macos-release-plan
+    default: release-apple-plan
   signed-artifact:
     description: Unique signed package artifact name in this workflow.
-    default: apple-macos-signed-packages
+    default: release-apple-signed-packages
   artifact-directory:
     description: Dedicated directory containing validated-artifacts.json and its named files.
     default: dist
@@ -78,6 +81,7 @@ runs:
       shell: bash
       env:
         APPLE_ROOT: ${{ github.action_path }}
+        APPLE_PLATFORM: ${{ inputs.platform }}
         APPLE_MODE: ${{ inputs.source-mode }}
         APPLE_PHASE: ${{ inputs.phase }}
         APPLE_PROFILE: ${{ inputs.profile }}
@@ -85,6 +89,7 @@ runs:
         APPLE_DIRECTORY: ${{ inputs.artifact-directory }}
         APPLE_CI_RUN: ${{ inputs.ci-run-id }}
       run: |
+        case "$APPLE_PLATFORM" in macos|ios) ;; *) exit 1 ;; esac
         case "$APPLE_MODE" in ci|push|channels) ;; *) exit 1 ;; esac
         case "$APPLE_PHASE" in plan|build|publish) ;; *) exit 1 ;; esac
         case "$APPLE_PROFILE" in preview-only|preview-stable|maintenance) ;; *) exit 1 ;; esac
@@ -92,6 +97,7 @@ runs:
         [[ -z "$APPLE_CI_RUN" || "$APPLE_CI_RUN" =~ ^[1-9][0-9]*$ ]]
         [[ "$APPLE_DIRECTORY" =~ ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$ ]]
         {
+          printf 'APPLE_PLATFORM=%s\n' "$APPLE_PLATFORM"
           printf 'APPLE_SOURCE_MODE=%s\n' "$APPLE_MODE"
           printf 'APPLE_RELEASE_TOOLS=%s\n' "$APPLE_ROOT"
           printf 'APPLE_PROFILE=%s\nAPPLE_PREVIEW_SIGNING=%s\n' "$APPLE_PROFILE" "$APPLE_PREVIEW_SIGNING"
@@ -156,7 +162,7 @@ runs:
       env:
         npm_config_registry: ${{ inputs.registry-url }}
       run: pnpm --dir "$APPLE_RELEASE_TOOLS/.." install --frozen-lockfile --ignore-scripts
-    - uses: ./.github/actions/apple-macos-release
+    - uses: ./.github/actions/release-apple
       env:
         npm_config_registry: ${{ inputs.registry-url }}
       with:
@@ -182,7 +188,7 @@ runs:
         name: ${{ inputs.plan-artifact }}
         path: target/release-plan
     - if: inputs.source-mode != 'channels' && inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true'
-      uses: ./.github/actions/apple-macos-release
+      uses: ./.github/actions/release-apple
       env:
         GH_TOKEN: ${{ inputs.token }}
         APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
@@ -208,7 +214,7 @@ runs:
         if-no-files-found: error
         retention-days: 90
     - if: inputs.phase != 'plan'
-      uses: ./.github/actions/apple-macos-release
+      uses: ./.github/actions/release-apple
       with:
         phase: env
         settings: ${{ inputs.settings }}
@@ -244,7 +250,7 @@ runs:
         APPLE_DISTRIBUTION_TOKEN: ${{ inputs.distribution-read-token }}
       run: node "$APPLE_RELEASE_TOOLS/../release/src/apple-pipeline.mjs" guard
     - if: inputs.phase == 'build' && steps.saved.outputs.exists != 'true'
-      uses: ./.github/actions/apple-macos-release
+      uses: ./.github/actions/release-apple
       env:
         GH_TOKEN: ${{ inputs.token }}
         APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
@@ -255,7 +261,7 @@ runs:
         credentials: ${{ inputs.credentials }}
         settings: ${{ inputs.settings }}
     - if: inputs.phase != 'plan'
-      uses: ./.github/actions/apple-macos-release
+      uses: ./.github/actions/release-apple
       with:
         phase: verify
         settings: ${{ inputs.settings }}
@@ -280,7 +286,7 @@ runs:
         compression-level: 0
         retention-days: 90
     - if: inputs.phase == 'publish'
-      uses: ./.github/actions/apple-macos-release
+      uses: ./.github/actions/release-apple
       env:
         GH_TOKEN: ${{ inputs.token }}
         APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
