@@ -122,6 +122,27 @@ test('runAppleDelivery dry-run verifies iOS preview plan and writes schema-1 rec
     APPLE_DRY_RUN: 'true',
   }, cwd), /requires exactly one package file/);
 
+  // Dry-run validates source unit delivery policy for the selected channel.
+  const missingPolicyPlan = { ...plan, channel: 'stable', tag: 'v1.0.0', version: '1.0.0' };
+  const noStableManifest = JSON.stringify({
+    schema: 1, unit: 'app', type: 'assets', branch: 'main', tag_prefix: 'v',
+    versioning: 'semantic-release', flow: 'channels', prerelease: 'preview',
+    auto_on_main: true, auto_on_release: false, delivery: { preview: {} },
+  });
+  writeFileSync(join(cwd, manifestRel), noStableManifest);
+  git('add', manifestRel);
+  git('commit', '-qm', 'drop stable delivery policy');
+  const sha2 = git('rev-parse', 'HEAD');
+  await assert.rejects(() => runAppleDelivery({
+    GITHUB_REPOSITORY: 'example/app',
+    GITHUB_SHA: sha2,
+    APPLE_PLATFORM: 'ios',
+    APPLE_PLAN: JSON.stringify({ ...missingPolicyPlan, source_sha: sha2, manifest_sha: digest(noStableManifest) }),
+    APPLE_FILES: JSON.stringify([ipa]),
+    APPLE_DRY_RUN: 'true',
+  }, cwd), /Source unit must declare the delivery policy/);
+  git('checkout', '-q', sha);
+
   // check-existing reports verified status even when dry-run is false.
   const inspectRes = await runAppleDelivery({
     GITHUB_REPOSITORY: 'example/app',

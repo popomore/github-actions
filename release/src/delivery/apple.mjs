@@ -94,10 +94,14 @@ export function uploadToAppStoreConnect(files, platform, target, creds, exec = e
   });
 }
 
-async function verifyLivePublication({ plan, unit, manifestSha, env, cwd, sourceToken, verifyRemote }) {
+function verifyUnitPolicy({ plan, unit, manifestSha }) {
   if (plan.type && unit.type !== plan.type) throw new Error('Adapter type differs from the release plan');
   if (unit.unit !== plan.unit || manifestSha !== plan.manifest_sha) throw new Error('Release plan differs from its source unit');
-  deliveryPolicy(unit, plan);
+  return deliveryPolicy(unit, plan);
+}
+
+async function verifyLivePublication({ plan, unit, manifestSha, env, cwd, sourceToken, verifyRemote }) {
+  verifyUnitPolicy({ plan, unit, manifestSha });
   const allowedRefs = [`refs/tags/${plan.tag}`];
   if (unit.flow === 'channels') {
     const preview = plan.channel === 'prerelease';
@@ -221,6 +225,7 @@ export async function runAppleDelivery(env = process.env, cwd = process.cwd(), d
   }
 
   // TestFlight or App Store Connect target
+  verifyUnitPolicy({ plan, unit, manifestSha });
   validateAppStorePackage(files, platform, target);
   let status = 'verified';
   let uploadResult = null;
