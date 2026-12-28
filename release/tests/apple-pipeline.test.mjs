@@ -176,9 +176,8 @@ test('retain a validated no-release plan and restore it before calling the adapt
   const decision = { ...preview, release: false };
   assert.deepEqual(validatePlan(JSON.parse(JSON.stringify(decision)), env), decision);
   const action = readFileSync(new URL('../../release-apple/action.yml', import.meta.url), 'utf8');
-  assert.match(action, /if: inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true'\n      uses: actions\/upload-artifact@/);
-  assert.match(action, /steps.saved-plan.outputs.exists != 'true'\n      uses: .\/.github\/actions\/release-apple/);
   assert.match(action, /platform:\n\s+description: Target Apple platform \(macos or ios\)\./);
+  assert.match(action, /release\/src\/delivery\/apple\.mjs/);
 });
 
 test('channel guard checks distribution access and publication without changing source identity', async () => {

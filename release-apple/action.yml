@@ -1,297 +1,117 @@
 name: Release Apple
-description: Plan, retain signed packages, and publish one source-bound Apple (macOS or iOS) release through a product adapter.
+description: Deliver one source-bound Apple (macOS or iOS) release directly to TestFlight, App Store Connect, or GitHub Release without a product adapter.
 inputs:
   platform:
     description: Target Apple platform (macos or ios).
     default: macos
-  registry-url:
-    description: npm registry for tool bootstrap and engine dependencies; defaults to the GitHub-hosted runner registry.
-    default: https://registry.npmjs.org/
-  phase:
-    description: plan, build or publish. Channel tags are owned by the original semantic plan.
-    required: true
-  profile:
-    description: preview-only, preview-stable or maintenance.
-    default: preview-only
-  source-mode:
-    description: channels for a shared semantic plan, ci for legacy verified CI dispatch, or push for a checked main push.
-    default: ci
   plan:
-    description: Original JSON from release or release-source. Required in channels mode for each phase.
-  plan-sha256:
-    description: Optional expected digest of the exact input plan bytes.
-  ci-workflow:
-    description: Official CI workflow filename.
-    default: ci.yml
-  ci-run-id:
-    description: Successful official push CI run ID, empty for a checked main push.
-  source-sha:
-    description: The source-sha output of the original plan phase.
-  plan-artifact:
-    description: Unique plan artifact name in this workflow.
-    default: release-apple-plan
-  signed-artifact:
-    description: Unique signed package artifact name in this workflow.
-    default: release-apple-signed-packages
-  artifact-directory:
-    description: Dedicated directory containing validated-artifacts.json and its named files.
-    default: dist
-  preview-signing:
-    description: ad-hoc or developer-id; stable always requires developer-id.
-    default: ad-hoc
-  credentials:
-    description: JSON of explicitly mapped product credentials, passed only to the build or publish adapter.
-    default: '{}'
-  settings:
-    description: JSON of non-secret product settings.
-    default: '{}'
-  distribution-repository:
-    description: Channel build guard destination (owner/repo). Defaults to the source repository.
-  distribution-read-token:
-    description: Optional Contents read token for a separate distribution repository. Used only by the build guard.
-  token:
-    description: Workflow token for source, artifact and publication operations.
-    default: ${{ github.token }}
-  install-engine:
-    description: Install the public semantic engine for an adapter using planUnit.
+    description: Optional JSON release plan. Omit on tag push when supplying manifest to resolve directly from the annotated tag.
+    default: ''
+  manifest:
+    description: Optional source-controlled unit manifest path used to resolve the plan directly from the annotated tag.
+    default: ''
+  tag:
+    description: Optional annotated release tag; defaults to the triggering tag on tag push.
+    default: ''
+  channel-mode:
+    description: Delivery target routing (auto, testflight, app-store, or github-release). Default auto maps preview->testflight, stable+ios->app-store, stable+macos->github-release.
+    default: auto
+  files:
+    description: Optional JSON array of built artifact paths (.dmg/.zip/.pkg/.ipa/appcast.xml).
+    default: ''
+  notarize-file:
+    description: Optional macOS artifact path (.dmg/.zip/.pkg) to submit to Apple notarytool and staple before GitHub Release publication.
+    default: ''
+  repository:
+    description: Optional GitHub Release destination (owner/repo) for github-release target; defaults to the source repository.
+    default: ''
+  notes-file:
+    description: Optional release notes file for github-release target.
+    default: ''
+  draft-only:
+    description: For github-release target, create or update a draft release without publishing it.
     default: 'false'
+  check-existing:
+    description: For github-release target, only inspect whether a complete release already exists for this plan.
+    default: 'false'
+  apple-api-key:
+    description: App Store Connect API Key ID (required for notarization, TestFlight, or App Store uploads).
+    default: ''
+  apple-api-issuer:
+    description: App Store Connect API Issuer ID (required for notarization, TestFlight, or App Store uploads).
+    default: ''
+  apple-api-private-key:
+    description: App Store Connect API .p8 private key contents (required for notarization, TestFlight, or App Store uploads).
+    default: ''
+  dry-run:
+    description: Validate source, policy, and files without notarizing, uploading, or publishing.
+    default: 'true'
+  source-token:
+    description: Source-repository credential for provenance checks.
+    default: ${{ github.token }}
+  token:
+    description: Explicitly scoped workflow token for GitHub Release publication.
+    default: ${{ github.token }}
+  receipt-file:
+    description: Optional output receipt path.
+    default: ''
 outputs:
-  release:
-    description: Whether this run has a release.
-    value: ${{ steps.plan.outputs.release }}
+  status:
+    description: verified or published.
+    value: ${{ steps.deliver.outputs.status }}
+  channel:
+    description: Resolved channel (preview or stable).
+    value: ${{ steps.deliver.outputs.channel }}
+  target:
+    description: Resolved delivery target (testflight, app-store, or github-release).
+    value: ${{ steps.deliver.outputs.target }}
   tag:
     description: Immutable planned tag.
-    value: ${{ steps.plan.outputs.tag }}
+    value: ${{ steps.deliver.outputs.tag }}
   version:
-    description: Planned product version.
-    value: ${{ steps.plan.outputs.version }}
-  channel:
-    description: Planned channel.
-    value: ${{ steps.plan.outputs.channel }}
+    description: Planned semantic version.
+    value: ${{ steps.deliver.outputs.version }}
   source-sha:
-    description: Tested source.
-    value: ${{ steps.source.outputs.source-sha }}
-  branch:
-    description: Tested branch.
-    value: ${{ steps.source.outputs.branch }}
+    description: Verified source commit SHA.
+    value: ${{ steps.deliver.outputs.source-sha }}
+  plan:
+    description: Resolved JSON release plan.
+    value: ${{ steps.deliver.outputs.plan }}
+  receipt:
+    description: Delivery receipt path.
+    value: ${{ steps.deliver.outputs.receipt }}
+  exists:
+    description: For check-existing on github-release, whether a release exists.
+    value: ${{ steps.deliver.outputs.exists }}
+  complete:
+    description: For check-existing on github-release, whether all planned assets are complete.
+    value: ${{ steps.deliver.outputs.complete }}
 runs:
   using: composite
   steps:
-    - name: Configure the common release contract
-      shell: bash
-      env:
-        APPLE_ROOT: ${{ github.action_path }}
-        APPLE_PLATFORM: ${{ inputs.platform }}
-        APPLE_MODE: ${{ inputs.source-mode }}
-        APPLE_PHASE: ${{ inputs.phase }}
-        APPLE_PROFILE: ${{ inputs.profile }}
-        APPLE_PREVIEW_SIGNING: ${{ inputs.preview-signing }}
-        APPLE_DIRECTORY: ${{ inputs.artifact-directory }}
-        APPLE_CI_RUN: ${{ inputs.ci-run-id }}
-      run: |
-        case "$APPLE_PLATFORM" in macos|ios) ;; *) exit 1 ;; esac
-        case "$APPLE_MODE" in ci|push|channels) ;; *) exit 1 ;; esac
-        case "$APPLE_PHASE" in plan|build|publish) ;; *) exit 1 ;; esac
-        case "$APPLE_PROFILE" in preview-only|preview-stable|maintenance) ;; *) exit 1 ;; esac
-        case "$APPLE_PREVIEW_SIGNING" in ad-hoc|developer-id) ;; *) exit 1 ;; esac
-        [[ -z "$APPLE_CI_RUN" || "$APPLE_CI_RUN" =~ ^[1-9][0-9]*$ ]]
-        [[ "$APPLE_DIRECTORY" =~ ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$ ]]
-        {
-          printf 'APPLE_PLATFORM=%s\n' "$APPLE_PLATFORM"
-          printf 'APPLE_SOURCE_MODE=%s\n' "$APPLE_MODE"
-          printf 'APPLE_RELEASE_TOOLS=%s\n' "$APPLE_ROOT"
-          printf 'APPLE_PROFILE=%s\nAPPLE_PREVIEW_SIGNING=%s\n' "$APPLE_PROFILE" "$APPLE_PREVIEW_SIGNING"
-          printf 'APPLE_STABLE_SIGNING=developer-id\n'
-          printf 'APPLE_ARTIFACT_DIRECTORY=%s\nRELEASE_ARTIFACTS=%s\n' "$APPLE_DIRECTORY" "$APPLE_DIRECTORY"
-          printf 'RELEASE_PLAN=target/release-plan/plan.json\nCI_RUN_ID=%s\n' "$APPLE_CI_RUN"
-        } >> "$GITHUB_ENV"
-    - if: inputs.phase == 'plan' || inputs.source-mode == 'channels'
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        ref: ${{ inputs.source-mode == 'channels' && github.sha || github.workflow_sha }}
-        fetch-depth: 0
-        persist-credentials: false
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: '26.13.0'
         package-manager-cache: false
-    - if: inputs.phase == 'plan' || inputs.source-mode == 'channels'
-      id: source
+    - id: deliver
       shell: bash
       env:
+        APPLE_PLATFORM: ${{ inputs.platform }}
+        APPLE_PLAN: ${{ inputs.plan }}
+        APPLE_MANIFEST: ${{ inputs.manifest }}
+        APPLE_TAG: ${{ inputs.tag }}
+        APPLE_CHANNEL_MODE: ${{ inputs.channel-mode }}
+        APPLE_FILES: ${{ inputs.files }}
+        APPLE_NOTARIZE_FILE: ${{ inputs.notarize-file }}
+        APPLE_REPOSITORY: ${{ inputs.repository }}
+        APPLE_NOTES_FILE: ${{ inputs.notes-file }}
+        APPLE_DRAFT_ONLY: ${{ inputs.draft-only }}
+        APPLE_CHECK_EXISTING: ${{ inputs.check-existing }}
+        APPLE_API_KEY: ${{ inputs.apple-api-key }}
+        APPLE_API_ISSUER: ${{ inputs.apple-api-issuer }}
+        APPLE_API_PRIVATE_KEY: ${{ inputs.apple-api-private-key }}
+        APPLE_DRY_RUN: ${{ inputs.dry-run }}
+        APPLE_RECEIPT_FILE: ${{ inputs.receipt-file }}
+        SOURCE_TOKEN: ${{ inputs.source-token }}
         GH_TOKEN: ${{ inputs.token }}
-        APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
-        APPLE_PLAN_DIGEST: ${{ inputs.plan-sha256 }}
-        APPLE_SOURCE_MODE: ${{ inputs.source-mode }}
-        APPLE_CI_WORKFLOW: ${{ inputs.ci-workflow }}
-      run: node "$APPLE_RELEASE_TOOLS/../release/src/apple-pipeline.mjs" source
-    - if: inputs.source-mode != 'channels'
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        ref: ${{ steps.source.outputs.source-sha || inputs.source-sha }}
-        fetch-depth: 0
-        persist-credentials: false
-    - name: Export the tested source
-      shell: bash
-      env:
-        APPLE_SHA: ${{ steps.source.outputs.source-sha || inputs.source-sha }}
-      run: |
-        [[ "$APPLE_SHA" =~ ^[a-f0-9]{40}$ ]]
-        branch="$GITHUB_REF_NAME"
-        if [[ "$APPLE_SOURCE_MODE" = channels && "$GITHUB_REF_TYPE" = tag ]]; then branch=release; fi
-        printf 'SOURCE_SHA=%s\nRELEASE_BRANCH=%s\n' "$APPLE_SHA" "$branch" >> "$GITHUB_ENV"
-    - if: inputs.source-mode != 'channels' && inputs.phase == 'plan' && inputs.install-engine == 'true'
-      id: tooling
-      shell: bash
-      run: |
-        node --input-type=module <<'JS'
-        import { appendFileSync } from 'node:fs';
-        import { relative, resolve } from 'node:path';
-        appendFileSync(process.env.GITHUB_OUTPUT, `package-json=${relative(process.env.GITHUB_WORKSPACE, resolve(process.env.APPLE_RELEASE_TOOLS, '../package.json'))}\n`);
-        JS
-    - if: inputs.source-mode != 'channels' && inputs.phase == 'plan' && inputs.install-engine == 'true'
-      uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      env:
-        npm_config_registry: ${{ inputs.registry-url }}
-      with:
-        version: '10.34.9'
-        cache: false
-        package_json_file: ${{ steps.tooling.outputs.package-json }}
-    - if: inputs.source-mode != 'channels' && inputs.phase == 'plan' && inputs.install-engine == 'true'
-      shell: bash
-      env:
-        npm_config_registry: ${{ inputs.registry-url }}
-      run: pnpm --dir "$APPLE_RELEASE_TOOLS/.." install --frozen-lockfile --ignore-scripts
-    - uses: ./.github/actions/release-apple
-      env:
-        npm_config_registry: ${{ inputs.registry-url }}
-      with:
-        phase: setup
-        settings: ${{ inputs.settings }}
-    - if: inputs.phase == 'plan'
-      id: saved-plan
-      shell: bash
-      env:
-        GH_TOKEN: ${{ inputs.token }}
-        APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
-        APPLE_PLAN_DIGEST: ${{ inputs.plan-sha256 }}
-        APPLE_FIND_ARTIFACT: ${{ inputs.plan-artifact }}
-      run: node "$APPLE_RELEASE_TOOLS/../release/src/apple-pipeline.mjs" find
-    - if: inputs.phase == 'plan' && steps.saved-plan.outputs.exists == 'true'
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        artifact-ids: ${{ steps.saved-plan.outputs.id }}
-        path: target/release-plan
-    - if: inputs.phase != 'plan'
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        name: ${{ inputs.plan-artifact }}
-        path: target/release-plan
-    - if: inputs.source-mode != 'channels' && inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true'
-      uses: ./.github/actions/release-apple
-      env:
-        GH_TOKEN: ${{ inputs.token }}
-        APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
-        APPLE_PLAN_DIGEST: ${{ inputs.plan-sha256 }}
-      with:
-        phase: plan
-        settings: ${{ inputs.settings }}
-    - id: plan
-      shell: bash
-      env:
-        GH_TOKEN: ${{ inputs.token }}
-        APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
-        APPLE_PLAN_DIGEST: ${{ inputs.plan-sha256 }}
-        APPLE_INITIALIZE: ${{ inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true' }}
-        APPLE_STABLE_SIGNING: developer-id
-        APPLE_PREVIEW_SIGNING: ${{ inputs.preview-signing }}
-      run: node "$APPLE_RELEASE_TOOLS/../release/src/apple-pipeline.mjs" plan
-    - if: inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true'
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: ${{ inputs.plan-artifact }}
-        path: target/release-plan/plan.json
-        if-no-files-found: error
-        retention-days: 90
-    - if: inputs.phase != 'plan'
-      uses: ./.github/actions/release-apple
-      with:
-        phase: env
-        settings: ${{ inputs.settings }}
-    - if: inputs.phase == 'build'
-      id: saved
-      shell: bash
-      env:
-        GH_TOKEN: ${{ inputs.token }}
-        APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
-        APPLE_PLAN_DIGEST: ${{ inputs.plan-sha256 }}
-        APPLE_FIND_ARTIFACT: ${{ inputs.signed-artifact }}
-      run: node "$APPLE_RELEASE_TOOLS/../release/src/apple-pipeline.mjs" find
-    - if: inputs.phase == 'build' && steps.saved.outputs.exists == 'true'
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        artifact-ids: ${{ steps.saved.outputs.id }}
-        path: ${{ inputs.artifact-directory }}
-    - if: inputs.phase == 'publish'
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        name: ${{ inputs.signed-artifact }}
-        path: ${{ inputs.artifact-directory }}
-    - if: inputs.phase == 'build' && steps.saved.outputs.exists != 'true'
-      shell: bash
-      env:
-        GH_TOKEN: ${{ inputs.token }}
-        APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
-        APPLE_PLAN_DIGEST: ${{ inputs.plan-sha256 }}
-        APPLE_INITIALIZE: ${{ inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true' }}
-        APPLE_STABLE_SIGNING: developer-id
-        APPLE_PREVIEW_SIGNING: ${{ inputs.preview-signing }}
-        APPLE_DISTRIBUTION_REPOSITORY: ${{ inputs.distribution-repository }}
-        APPLE_DISTRIBUTION_TOKEN: ${{ inputs.distribution-read-token }}
-      run: node "$APPLE_RELEASE_TOOLS/../release/src/apple-pipeline.mjs" guard
-    - if: inputs.phase == 'build' && steps.saved.outputs.exists != 'true'
-      uses: ./.github/actions/release-apple
-      env:
-        GH_TOKEN: ${{ inputs.token }}
-        APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
-        APPLE_PLAN_DIGEST: ${{ inputs.plan-sha256 }}
-        npm_config_registry: ${{ inputs.registry-url }}
-      with:
-        phase: build
-        credentials: ${{ inputs.credentials }}
-        settings: ${{ inputs.settings }}
-    - if: inputs.phase != 'plan'
-      uses: ./.github/actions/release-apple
-      with:
-        phase: verify
-        settings: ${{ inputs.settings }}
-    - if: inputs.phase != 'plan'
-      id: verified
-      shell: bash
-      env:
-        GH_TOKEN: ${{ inputs.token }}
-        APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
-        APPLE_PLAN_DIGEST: ${{ inputs.plan-sha256 }}
-        APPLE_INITIALIZE: ${{ inputs.phase == 'plan' && steps.saved-plan.outputs.exists != 'true' }}
-        APPLE_STABLE_SIGNING: developer-id
-        APPLE_PREVIEW_SIGNING: ${{ inputs.preview-signing }}
-      run: node "$APPLE_RELEASE_TOOLS/../release/src/apple-pipeline.mjs" verify
-    - if: inputs.phase == 'build' && steps.saved.outputs.exists != 'true'
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: ${{ inputs.signed-artifact }}
-        path: ${{ steps.verified.outputs.paths }}
-        include-hidden-files: true
-        if-no-files-found: error
-        compression-level: 0
-        retention-days: 90
-    - if: inputs.phase == 'publish'
-      uses: ./.github/actions/release-apple
-      env:
-        GH_TOKEN: ${{ inputs.token }}
-        APPLE_CHANNEL_PLAN: ${{ inputs.plan }}
-        APPLE_PLAN_DIGEST: ${{ inputs.plan-sha256 }}
-      with:
-        phase: publish
-        credentials: ${{ inputs.credentials }}
-        settings: ${{ inputs.settings }}
+      run: node "${{ github.action_path }}/../release/src/delivery/apple.mjs"
