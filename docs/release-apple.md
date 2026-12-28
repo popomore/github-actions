@@ -24,6 +24,7 @@ GitHub Release repository.
 - uses: popomore/github-actions/release-apple@<full-commit-sha>
   with:
     platform: macos # or ios
+    channel-mode: github-release # omit (auto) for TestFlight .pkg/.ipa or stable macOS DMG
     manifest: .release/units/app.json
     tag: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
     files: '["dist/App.dmg", "dist/appcast.xml"]'

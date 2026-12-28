@@ -1,7 +1,7 @@
 // Unified direct Apple (macOS / iOS) delivery engine for release-apple.
 // Shares tag/plan resolution and GitHub Release publication with release-assets;
 // handles notarization/stapling and App Store Connect (TestFlight / App Store) uploads directly.
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, extname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -55,8 +55,15 @@ function withTempKeyFile(creds, fn) {
   }
 }
 
+export function validateNotarizeTarget(file) {
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Notarization target must be an existing regular file: ${file}`);
+  }
+  return file;
+}
+
 export function notarizeAndStaple(file, creds, exec = execFileSync) {
-  if (!existsSync(file)) throw new Error(`Notarization target does not exist: ${file}`);
+  validateNotarizeTarget(file);
   validateAscCredentials(creds, 'macOS notarization');
   const ext = extname(file).toLowerCase();
   return withTempKeyFile(creds, (_, keyPath) => {
@@ -74,7 +81,7 @@ export function notarizeAndStaple(file, creds, exec = execFileSync) {
 export function validateAppStorePackage(files, platform, target) {
   if (files.length !== 1) throw new Error(`${target} upload requires exactly one package file (.pkg for macOS or .ipa for iOS)`);
   const file = files[0];
-  if (!existsSync(file)) throw new Error(`Apple package file does not exist: ${file}`);
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`Apple package file must be an existing regular file: ${file}`);
   const ext = extname(file).toLowerCase();
   if (platform === 'ios' && ext !== '.ipa') throw new Error(`iOS ${target} upload requires an .ipa package, got ${file}`);
   if (platform === 'macos' && ext !== '.pkg') throw new Error(`macOS ${target} upload requires a .pkg installer, got ${file}`);
@@ -156,18 +163,25 @@ export async function runAppleDelivery(env = process.env, cwd = process.cwd(), d
   let plan;
   if (env.APPLE_PLAN && env.APPLE_PLAN.trim()) {
     plan = validatePlan(JSON.parse(env.APPLE_PLAN));
-    verifyCheckout(plan, cwd, env, { dryRun });
   } else {
     const manifestPath = (env.APPLE_MANIFEST || '').trim();
     if (!manifestPath) throw new Error('Supply either plan or manifest to release-apple');
     const tag = (env.APPLE_TAG || '').trim() || (env.GITHUB_REF_TYPE === 'tag' ? env.GITHUB_REF_NAME : '');
     if (!tag) throw new Error('Supply tag or run on a tag push');
-    const resolved = readUnit(cwd, env.GITHUB_SHA, manifestPath);
+    let sourceSha = env.GITHUB_SHA;
+    if (dryRun && env.GITHUB_EVENT_NAME !== 'push') {
+      try {
+        sourceSha = git(cwd, 'rev-list', '-n', '1', `refs/tags/${tag}`);
+      } catch {
+        // Let resolveSource report missing/invalid tag cleanly.
+      }
+    }
+    const resolved = readUnit(cwd, sourceSha, manifestPath);
     plan = resolveSource({
       manifest: { ...resolved.unit, manifestSha: resolved.manifestSha },
       manifestPath,
       tag,
-      sha: env.GITHUB_SHA,
+      sha: sourceSha,
       event: env.GITHUB_EVENT_NAME,
       refType: env.GITHUB_REF_TYPE,
       refName: env.GITHUB_REF_NAME,
@@ -176,6 +190,7 @@ export async function runAppleDelivery(env = process.env, cwd = process.cwd(), d
       cwd,
     });
   }
+  verifyCheckout(plan, cwd, env, { dryRun });
 
   const { unit, manifestSha } = readUnit(cwd, plan.source_sha, plan.manifest_path);
   const { channel, target } = resolveAppleTarget(platform, plan.channel, channelMode);
@@ -186,9 +201,16 @@ export async function runAppleDelivery(env = process.env, cwd = process.cwd(), d
 
   // GitHub Release target (default for macOS stable; explicit override for cross-repo macOS previews like mokisu-releases)
   if (target === 'github-release') {
-    if (!dryRun && !checkExisting && notarizeFile) {
-      await verifyLivePublication({ plan, unit, manifestSha, env, cwd, sourceToken, verifyRemote });
-      notarizeAndStaple(notarizeFile, creds, exec);
+    if (!checkExisting && notarizeFile) {
+      const policy = verifyUnitPolicy({ plan, unit, manifestSha });
+      if (policy.prepare) {
+        throw new Error('notarize-file cannot be combined with a source prepare hook');
+      }
+      validateNotarizeTarget(notarizeFile);
+      if (!dryRun) {
+        await verifyLivePublication({ plan, unit, manifestSha, env, cwd, sourceToken, verifyRemote });
+        notarizeAndStaple(notarizeFile, creds, exec);
+      }
     }
     const notesText = env.APPLE_NOTES_FILE && env.APPLE_NOTES_FILE.trim()
       ? readFileSync(resolve(cwd, env.APPLE_NOTES_FILE.trim()), 'utf8')
