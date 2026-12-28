@@ -1,12 +1,12 @@
 // Unified direct Apple (macOS / iOS) delivery engine for release-apple.
 // Shares tag/plan resolution and GitHub Release publication with release-assets;
 // handles notarization/stapling and App Store Connect (TestFlight / App Store) uploads directly.
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, extname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { readUnit, resolveSource, validatePlan, verifyCheckout } from '../contract.mjs';
+import { readUnit, resolveSource, validatePlan, verifyCheckout, verifyRemoteSource } from '../contract.mjs';
 import { deliver } from './action.mjs';
 
 export function resolveAppleTarget(platform, channel, channelMode = 'auto') {
@@ -58,11 +58,16 @@ function withTempKeyFile(creds, fn) {
 export function notarizeAndStaple(file, creds, exec = execFileSync) {
   if (!existsSync(file)) throw new Error(`Notarization target does not exist: ${file}`);
   validateAscCredentials(creds, 'macOS notarization');
+  const ext = extname(file).toLowerCase();
   return withTempKeyFile(creds, (_, keyPath) => {
     exec('xcrun', ['notarytool', 'submit', file, '--key', keyPath, '--key-id', creds.key, '--issuer', creds.issuer, '--wait'], { stdio: 'inherit' });
-    exec('xcrun', ['stapler', 'staple', file], { stdio: 'inherit' });
-    exec('xcrun', ['stapler', 'validate', file], { stdio: 'inherit' });
-    return { notarized: true, file };
+    // Apple stapler supports .dmg, .pkg, and .app bundles, not .zip archives.
+    const stapled = ext !== '.zip';
+    if (stapled) {
+      exec('xcrun', ['stapler', 'staple', file], { stdio: 'inherit' });
+      exec('xcrun', ['stapler', 'validate', file], { stdio: 'inherit' });
+    }
+    return { notarized: true, stapled, file };
   });
 }
 
@@ -116,9 +121,9 @@ export async function runAppleDelivery(env = process.env, cwd = process.cwd(), d
     if (!manifestPath) throw new Error('Supply either plan or manifest to release-apple');
     const tag = (env.APPLE_TAG || '').trim() || (env.GITHUB_REF_TYPE === 'tag' ? env.GITHUB_REF_NAME : '');
     if (!tag) throw new Error('Supply tag or run on a tag push');
-    const manifest = readUnit(cwd, manifestPath);
+    const resolved = readUnit(cwd, env.GITHUB_SHA, manifestPath);
     plan = resolveSource({
-      manifest,
+      manifest: { ...resolved.unit, manifestSha: resolved.manifestSha },
       manifestPath,
       tag,
       sha: env.GITHUB_SHA,
@@ -131,27 +136,35 @@ export async function runAppleDelivery(env = process.env, cwd = process.cwd(), d
     });
   }
 
+  const { unit } = readUnit(cwd, plan.source_sha, plan.manifest_path);
   const { channel, target } = resolveAppleTarget(platform, plan.channel, channelMode);
   const receiptFile = env.APPLE_RECEIPT_FILE || resolve(env.RUNNER_TEMP || tmpdir(), `release-apple-${plan.unit}-${platform}.json`);
+  const token = env.GH_TOKEN || '';
+  const sourceToken = env.SOURCE_TOKEN || token;
 
   // GitHub Release target (default for macOS stable; explicit override for cross-repo macOS previews like mokisu-releases)
   if (target === 'github-release') {
     if (!dryRun && !checkExisting && notarizeFile) {
       notarizeAndStaple(notarizeFile, creds, exec);
     }
-    const deliverEnv = {
-      ...env,
-      RELEASE_TYPE: 'assets',
-      RELEASE_PLAN: JSON.stringify(plan),
-      RELEASE_FILES: files.length ? JSON.stringify(files) : '',
-      RELEASE_REPOSITORY: env.APPLE_REPOSITORY || '',
-      RELEASE_NOTES_FILE: env.APPLE_NOTES_FILE || '',
-      RELEASE_DRAFT_ONLY: env.APPLE_DRAFT_ONLY || 'false',
-      RELEASE_CHECK_EXISTING: checkExisting ? 'true' : 'false',
-      RELEASE_DRY_RUN: dryRun ? 'true' : 'false',
-      RELEASE_RECEIPT_FILE: receiptFile,
-    };
-    const result = await runDeliver(deliverEnv, cwd);
+    const notesText = env.APPLE_NOTES_FILE && env.APPLE_NOTES_FILE.trim()
+      ? readFileSync(resolve(cwd, env.APPLE_NOTES_FILE.trim()), 'utf8')
+      : undefined;
+    const result = await runDeliver({
+      type: 'assets',
+      plan,
+      files: files.length ? files : undefined,
+      repository: env.APPLE_REPOSITORY || undefined,
+      notes: notesText,
+      draftOnly: env.APPLE_DRAFT_ONLY === 'true',
+      checkExisting,
+      dryRun,
+      token,
+      sourceToken,
+      receiptFile,
+      cwd,
+      env,
+    });
     const outputs = {
       status: result?.status ?? (dryRun ? 'verified' : 'published'),
       channel,
@@ -172,6 +185,14 @@ export async function runAppleDelivery(env = process.env, cwd = process.cwd(), d
   let status = 'verified';
   let uploadResult = null;
   if (!dryRun) {
+    if (env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== `refs/tags/${plan.tag}`) {
+      throw new Error('App Store Connect delivery requires the triggering tag push event');
+    }
+    await (deps.verifyRemoteSource ?? verifyRemoteSource)({ ...plan, flow: unit.flow }, {
+      token: sourceToken,
+      apiUrl: env.GITHUB_API_URL,
+      cwd,
+    });
     uploadResult = uploadToAppStoreConnect(files, platform, target, creds, exec);
     status = 'published';
   } else {

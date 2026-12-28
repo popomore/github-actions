@@ -41,11 +41,13 @@ test('uploadToAppStoreConnect validates extension and invokes xcrun altool with 
   assert.throws(() => uploadToAppStoreConnect([ipa], 'ios', 'testflight', { key: '', issuer: '', privateKey: '' }, fakeExec), /API credentials/);
 });
 
-test('notarizeAndStaple submits, staples, and validates macOS artifact', t => {
+test('notarizeAndStaple submits, staples, and validates macOS dmg while skipping stapler for zip', t => {
   const dir = mkdtempSync(join(tmpdir(), 'release-apple-notary-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const dmg = join(dir, 'App.dmg');
+  const zip = join(dir, 'App.zip');
   writeFileSync(dmg, 'fake-dmg');
+  writeFileSync(zip, 'fake-zip');
   const creds = { key: 'KEY123', issuer: 'ISSUER456', privateKey: 'KEYDATA' };
   const calls = [];
   notarizeAndStaple(dmg, creds, (cmd, args) => calls.push([cmd, args[0], args[1]]));
@@ -54,6 +56,10 @@ test('notarizeAndStaple submits, staples, and validates macOS artifact', t => {
     ['xcrun', 'stapler', 'staple'],
     ['xcrun', 'stapler', 'validate'],
   ]);
+  const zipCalls = [];
+  const zipRes = notarizeAndStaple(zip, creds, (cmd, args) => zipCalls.push([cmd, args[0], args[1]]));
+  assert.equal(zipRes.stapled, false);
+  assert.deepEqual(zipCalls, [['xcrun', 'notarytool', 'submit']]);
 });
 
 test('runAppleDelivery dry-run verifies iOS preview plan and writes schema-1 receipt without uploading', async t => {
