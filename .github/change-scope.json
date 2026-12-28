@@ -5,11 +5,7 @@
   "shared": [".github/workflows/**", ".release/**", ".node-version", "package.json", "pnpm-lock.yaml"],
   "targets": {
     "ubuntu-latest": ["merge-pr/**", "pr-title/**", "change-scope/**", "workflow-check/**", "run-checks/**", "report/**", "release/**", "release-apple/**", "scripts/**"],
-    "macos-15": [
-      "release-apple/**",
-      "release/action.yml",
-      "release/src/**",
-      "release/tests/apple*.test.mjs",
+    "macos-15-intel": [
       "release/tests/create-macos-dmg.test.mjs",
       "scripts/create-macos-dmg"
     ]
