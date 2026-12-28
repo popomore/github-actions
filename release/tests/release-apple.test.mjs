@@ -84,12 +84,17 @@ test('runAppleDelivery dry-run verifies iOS preview plan and writes schema-1 rec
     channel: 'prerelease', tag: 'v1.0.0-preview.1', version: '1.0.0-preview.1',
     source_sha: sha, manifest_path: manifestRel, manifest_sha: digest(manifestBytes), notes: 'preview',
   };
+  const ipa = join(cwd, 'App.ipa');
+  const dmg = join(cwd, 'App.dmg');
+  writeFileSync(ipa, 'fake-ipa');
+  writeFileSync(dmg, 'fake-dmg');
   const receiptFile = join(cwd, 'receipt.json');
   const result = await runAppleDelivery({
     GITHUB_REPOSITORY: 'example/app',
     GITHUB_SHA: sha,
     APPLE_PLATFORM: 'ios',
     APPLE_PLAN: JSON.stringify(plan),
+    APPLE_FILES: JSON.stringify([ipa]),
     APPLE_DRY_RUN: 'true',
     APPLE_RECEIPT_FILE: receiptFile,
   }, cwd);
@@ -99,4 +104,58 @@ test('runAppleDelivery dry-run verifies iOS preview plan and writes schema-1 rec
   const receipt = JSON.parse(readFileSync(receiptFile, 'utf8'));
   assert.equal(receipt.kind, 'release-apple');
   assert.equal(receipt.target, 'testflight');
+
+  // Dry-run rejects wrong package format or missing files for App Store targets.
+  await assert.rejects(() => runAppleDelivery({
+    GITHUB_REPOSITORY: 'example/app',
+    GITHUB_SHA: sha,
+    APPLE_PLATFORM: 'macos',
+    APPLE_PLAN: JSON.stringify(plan),
+    APPLE_FILES: JSON.stringify([dmg]),
+    APPLE_DRY_RUN: 'true',
+  }, cwd), /requires a \.pkg installer/);
+  await assert.rejects(() => runAppleDelivery({
+    GITHUB_REPOSITORY: 'example/app',
+    GITHUB_SHA: sha,
+    APPLE_PLATFORM: 'ios',
+    APPLE_PLAN: JSON.stringify(plan),
+    APPLE_DRY_RUN: 'true',
+  }, cwd), /requires exactly one package file/);
+
+  // check-existing reports verified status even when dry-run is false.
+  const inspectRes = await runAppleDelivery({
+    GITHUB_REPOSITORY: 'example/app',
+    GITHUB_SHA: sha,
+    APPLE_PLATFORM: 'macos',
+    APPLE_CHANNEL_MODE: 'github-release',
+    APPLE_PLAN: JSON.stringify(plan),
+    APPLE_CHECK_EXISTING: 'true',
+    APPLE_DRY_RUN: 'false',
+  }, cwd, {
+    deliver: async () => ({ exists: false, complete: false }),
+  });
+  assert.equal(inspectRes.status, 'verified');
+  assert.equal(inspectRes.exists, 'false');
+  assert.equal(inspectRes.complete, 'false');
+
+  // Live notarization refuses to run if publication provenance fails (e.g. workflow_dispatch).
+  let notaryCalled = false;
+  await assert.rejects(() => runAppleDelivery({
+    GITHUB_REPOSITORY: 'example/app',
+    GITHUB_SHA: sha,
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_REF: 'refs/heads/main',
+    APPLE_PLATFORM: 'macos',
+    APPLE_CHANNEL_MODE: 'github-release',
+    APPLE_PLAN: JSON.stringify(plan),
+    APPLE_NOTARIZE_FILE: dmg,
+    APPLE_API_KEY: 'K',
+    APPLE_API_ISSUER: 'I',
+    APPLE_API_PRIVATE_KEY: 'P',
+    APPLE_DRY_RUN: 'false',
+  }, cwd, {
+    exec: () => { notaryCalled = true; },
+    deliver: async () => ({ status: 'published' }),
+  }), /Invalid channel identity|original tag push/);
+  assert.equal(notaryCalled, false);
 });

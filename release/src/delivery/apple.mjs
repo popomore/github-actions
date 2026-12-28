@@ -6,8 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { dirname, extname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { readUnit, resolveSource, validatePlan, verifyCheckout, verifyRemoteSource } from '../contract.mjs';
-import { deliver } from './action.mjs';
+import { git, parseSemanticTag, readUnit, resolveSource, validatePlan, verifyCheckout, verifyRemoteSource } from '../contract.mjs';
+import { deliver, deliveryPolicy } from './action.mjs';
 
 export function resolveAppleTarget(platform, channel, channelMode = 'auto') {
   if (!['macos', 'ios'].includes(platform)) throw new Error(`Unsupported Apple platform: ${platform}`);
@@ -71,13 +71,18 @@ export function notarizeAndStaple(file, creds, exec = execFileSync) {
   });
 }
 
-export function uploadToAppStoreConnect(files, platform, target, creds, exec = execFileSync) {
+export function validateAppStorePackage(files, platform, target) {
   if (files.length !== 1) throw new Error(`${target} upload requires exactly one package file (.pkg for macOS or .ipa for iOS)`);
   const file = files[0];
   if (!existsSync(file)) throw new Error(`Apple package file does not exist: ${file}`);
   const ext = extname(file).toLowerCase();
   if (platform === 'ios' && ext !== '.ipa') throw new Error(`iOS ${target} upload requires an .ipa package, got ${file}`);
   if (platform === 'macos' && ext !== '.pkg') throw new Error(`macOS ${target} upload requires a .pkg installer, got ${file}`);
+  return file;
+}
+
+export function uploadToAppStoreConnect(files, platform, target, creds, exec = execFileSync) {
+  const file = validateAppStorePackage(files, platform, target);
   validateAscCredentials(creds, `Apple ${target} upload`);
   return withTempKeyFile(creds, (dir) => {
     const type = platform === 'ios' ? 'ios' : 'macos';
@@ -86,6 +91,38 @@ export function uploadToAppStoreConnect(files, platform, target, creds, exec = e
       env: { ...process.env, API_PRIVATE_KEYS_DIR: dir },
     });
     return { uploaded: true, type, target, file };
+  });
+}
+
+async function verifyLivePublication({ plan, unit, manifestSha, env, cwd, sourceToken, verifyRemote }) {
+  if (plan.type && unit.type !== plan.type) throw new Error('Adapter type differs from the release plan');
+  if (unit.unit !== plan.unit || manifestSha !== plan.manifest_sha) throw new Error('Release plan differs from its source unit');
+  deliveryPolicy(unit, plan);
+  const allowedRefs = [`refs/tags/${plan.tag}`];
+  if (unit.flow === 'channels') {
+    const preview = plan.channel === 'prerelease';
+    const identity = parseSemanticTag(plan.tag, unit.tag_prefix);
+    if (!['prerelease', 'stable'].includes(plan.channel) || plan.repository !== env.GITHUB_REPOSITORY || !plan.tag_object_sha
+      || identity.version !== plan.version || identity.channel !== plan.channel) {
+      throw new Error('Invalid channel identity');
+    }
+    if (preview) {
+      if (!unit.auto_on_main) throw new Error('Preview is paused');
+      if (env.GITHUB_REF === `refs/tags/${plan.tag}`) {
+        git(cwd, 'merge-base', '--is-ancestor', plan.source_sha, `refs/remotes/origin/${unit.branch ?? 'main'}`);
+      }
+      allowedRefs.push(`refs/heads/${unit.branch ?? 'main'}`);
+    } else {
+      git(cwd, 'merge-base', '--is-ancestor', plan.source_sha, 'refs/remotes/origin/release');
+    }
+  }
+  if (env.GITHUB_EVENT_NAME !== 'push' || !allowedRefs.includes(env.GITHUB_REF)) {
+    throw new Error('Delivery requires the original tag push event');
+  }
+  await verifyRemote({ ...plan, flow: unit.flow }, {
+    token: sourceToken,
+    apiUrl: env.GITHUB_API_URL,
+    cwd,
   });
 }
 
@@ -136,15 +173,17 @@ export async function runAppleDelivery(env = process.env, cwd = process.cwd(), d
     });
   }
 
-  const { unit } = readUnit(cwd, plan.source_sha, plan.manifest_path);
+  const { unit, manifestSha } = readUnit(cwd, plan.source_sha, plan.manifest_path);
   const { channel, target } = resolveAppleTarget(platform, plan.channel, channelMode);
   const receiptFile = env.APPLE_RECEIPT_FILE || resolve(env.RUNNER_TEMP || tmpdir(), `release-apple-${plan.unit}-${platform}.json`);
   const token = env.GH_TOKEN || '';
   const sourceToken = env.SOURCE_TOKEN || token;
+  const verifyRemote = deps.verifyRemoteSource ?? verifyRemoteSource;
 
   // GitHub Release target (default for macOS stable; explicit override for cross-repo macOS previews like mokisu-releases)
   if (target === 'github-release') {
     if (!dryRun && !checkExisting && notarizeFile) {
+      await verifyLivePublication({ plan, unit, manifestSha, env, cwd, sourceToken, verifyRemote });
       notarizeAndStaple(notarizeFile, creds, exec);
     }
     const notesText = env.APPLE_NOTES_FILE && env.APPLE_NOTES_FILE.trim()
@@ -166,7 +205,7 @@ export async function runAppleDelivery(env = process.env, cwd = process.cwd(), d
       env,
     });
     const outputs = {
-      status: result?.status ?? (dryRun ? 'verified' : 'published'),
+      status: result?.status ?? (dryRun || checkExisting ? 'verified' : 'published'),
       channel,
       target,
       tag: plan.tag,
@@ -182,24 +221,13 @@ export async function runAppleDelivery(env = process.env, cwd = process.cwd(), d
   }
 
   // TestFlight or App Store Connect target
+  validateAppStorePackage(files, platform, target);
   let status = 'verified';
   let uploadResult = null;
   if (!dryRun) {
-    if (env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== `refs/tags/${plan.tag}`) {
-      throw new Error('App Store Connect delivery requires the triggering tag push event');
-    }
-    await (deps.verifyRemoteSource ?? verifyRemoteSource)({ ...plan, flow: unit.flow }, {
-      token: sourceToken,
-      apiUrl: env.GITHUB_API_URL,
-      cwd,
-    });
+    await verifyLivePublication({ plan, unit, manifestSha, env, cwd, sourceToken, verifyRemote });
     uploadResult = uploadToAppStoreConnect(files, platform, target, creds, exec);
     status = 'published';
-  } else {
-    // Dry-run validates package presence when files are supplied
-    for (const file of files) {
-      if (!existsSync(file)) throw new Error(`Apple package file does not exist: ${file}`);
-    }
   }
 
   const receipt = {
