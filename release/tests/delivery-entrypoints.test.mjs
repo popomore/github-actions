@@ -1,0 +1,137 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { digest } from '../src/contract.mjs';
+import { envFromInputs } from '../src/delivery/action.mjs';
+import { envFromAppleInputs } from '../src/delivery/apple.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const DELIVERY_ACTIONS = [
+  'release-assets',
+  'release-npm',
+  'release-python',
+  'release-image',
+  'release-worker',
+  'release-apple',
+];
+
+test('all six zero-dependency delivery Actions run natively on node24 without setup-node', () => {
+  for (const dir of DELIVERY_ACTIONS) {
+    const yaml = readFileSync(join(root, dir, 'action.yml'), 'utf8');
+    assert.match(yaml, /^runs:\n\s+using: node24\n\s+main: action\.mjs$/m, `${dir}/action.yml must use node24`);
+    assert.doesNotMatch(yaml, /actions\/setup-node@/, `${dir}/action.yml must not install setup-node`);
+    assert.doesNotMatch(yaml, /\$\{\{\s*github\.action_path/, `${dir}/action.yml must not inline github.action_path`);
+    assert.ok(existsSync(join(root, dir, 'action.mjs')), `${dir}/action.mjs must exist`);
+  }
+});
+
+test('INPUT_* mapping preserves every documented input for delivery and Apple actions', () => {
+  const mapped = envFromInputs('image', {
+    INPUT_PLAN: '{}',
+    INPUT_MANIFEST: '.release/units/app.json',
+    INPUT_TAG: 'v1.0.0',
+    'INPUT_DRY-RUN': 'true',
+    'INPUT_PREFLIGHT-ONLY': 'true',
+    'INPUT_GITOPS-SCOPE': 'registry-only',
+    'INPUT_GITOPS-TOKEN': 'gtok',
+    'INPUT_SOURCE-TOKEN': 'stok',
+    INPUT_TOKEN: 'tok',
+    'INPUT_RECEIPT-FILE': '/tmp/r.json',
+  });
+  assert.equal(mapped.RELEASE_TYPE, 'image');
+  assert.equal(mapped.RELEASE_IMAGE_PREFLIGHT, 'true');
+  assert.equal(mapped.RELEASE_IMAGE_SCOPE, 'registry-only');
+  assert.equal(mapped.RELEASE_GITOPS_TOKEN, 'gtok');
+  assert.equal(mapped.RELEASE_SOURCE_TOKEN, 'stok');
+  assert.equal(mapped.RELEASE_TOKEN, 'tok');
+  assert.equal(mapped.RELEASE_RECEIPT_FILE, '/tmp/r.json');
+
+  const apple = envFromAppleInputs({
+    INPUT_PLATFORM: 'ios',
+    'INPUT_CHANNEL-MODE': 'testflight',
+    'INPUT_APPLE-API-KEY': 'K',
+    'INPUT_APPLE-API-ISSUER': 'I',
+    'INPUT_APPLE-API-PRIVATE-KEY': 'P',
+    'INPUT_SOURCE-TOKEN': 'stok',
+    INPUT_TOKEN: 'tok',
+  });
+  assert.equal(apple.APPLE_PLATFORM, 'ios');
+  assert.equal(apple.APPLE_CHANNEL_MODE, 'testflight');
+  assert.equal(apple.APPLE_API_KEY, 'K');
+  assert.equal(apple.APPLE_API_ISSUER, 'I');
+  assert.equal(apple.APPLE_API_PRIVATE_KEY, 'P');
+  assert.equal(apple.SOURCE_TOKEN, 'stok');
+  assert.equal(apple.GH_TOKEN, 'tok');
+});
+
+test('release-assets and release-apple node24 entrypoints run end-to-end from INPUT_* environment variables', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'node24-delivery-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false',
+    '-c', 'user.name=Test', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  mkdirSync(join(cwd, '.release/units'), { recursive: true });
+  const manifestRel = '.release/units/app.json';
+  const manifestBytes = JSON.stringify({
+    schema: 1, unit: 'app', type: 'assets', branch: 'main', tag_prefix: 'v',
+    versioning: 'semantic-release', flow: 'channels', prerelease: 'preview',
+    auto_on_main: true, auto_on_release: true, delivery: { preview: { files: ['App.ipa'] }, stable: { files: ['App.ipa'] } },
+  });
+  writeFileSync(join(cwd, manifestRel), manifestBytes);
+  git('add', '.');
+  git('commit', '-qm', 'init');
+  const sha = git('rev-parse', 'HEAD');
+  const plan = {
+    schema: 1, kind: 'semantic-release', repository: 'example/app', unit: 'app', type: 'assets',
+    channel: 'prerelease', tag: 'v1.0.0-preview.1', version: '1.0.0-preview.1',
+    source_sha: sha, manifest_path: manifestRel, manifest_sha: digest(manifestBytes), notes: 'preview',
+  };
+  writeFileSync(join(cwd, 'App.ipa'), 'ipa-bytes');
+
+  const assetsOut = join(cwd, 'assets-out');
+  const assetsReceipt = join(cwd, 'assets-receipt.json');
+  writeFileSync(assetsOut, '');
+  const assetsRun = spawnSync(process.execPath, [join(root, 'release-assets/action.mjs')], {
+    cwd,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GITHUB_REPOSITORY: 'example/app',
+      GITHUB_SHA: sha,
+      GITHUB_OUTPUT: assetsOut,
+      INPUT_PLAN: JSON.stringify(plan),
+      'INPUT_DRY-RUN': 'true',
+      'INPUT_RECEIPT-FILE': assetsReceipt,
+    },
+  });
+  assert.equal(assetsRun.status, 0, assetsRun.stdout + assetsRun.stderr);
+  assert.match(readFileSync(assetsOut, 'utf8'), /status=verified/);
+  assert.equal(JSON.parse(readFileSync(assetsReceipt, 'utf8')).status, 'verified');
+
+  const appleOut = join(cwd, 'apple-out');
+  const appleReceipt = join(cwd, 'apple-receipt.json');
+  writeFileSync(appleOut, '');
+  const appleRun = spawnSync(process.execPath, [join(root, 'release-apple/action.mjs')], {
+    cwd,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GITHUB_REPOSITORY: 'example/app',
+      GITHUB_SHA: sha,
+      GITHUB_OUTPUT: appleOut,
+      INPUT_PLATFORM: 'ios',
+      INPUT_PLAN: JSON.stringify(plan),
+      INPUT_FILES: JSON.stringify([join(cwd, 'App.ipa')]),
+      'INPUT_DRY-RUN': 'true',
+      'INPUT_RECEIPT-FILE': appleReceipt,
+    },
+  });
+  assert.equal(appleRun.status, 0, appleRun.stdout + appleRun.stderr);
+  assert.match(readFileSync(appleOut, 'utf8'), /status=verified/);
+  assert.match(readFileSync(appleOut, 'utf8'), /target=testflight/);
+  assert.equal(JSON.parse(readFileSync(appleReceipt, 'utf8')).kind, 'release-apple');
+});

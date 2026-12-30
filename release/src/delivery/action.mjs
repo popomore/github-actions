@@ -271,6 +271,43 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
     throw error;
   }
 }
+const DELIVERY_INPUT_MAP = [
+  ['INPUT_PLAN', 'RELEASE_PLAN'],
+  ['INPUT_MANIFEST', 'RELEASE_MANIFEST'],
+  ['INPUT_TAG', 'RELEASE_TAG'],
+  ['INPUT_FILES', 'RELEASE_FILES'],
+  ['INPUT_CHECK-EXISTING', 'RELEASE_CHECK_EXISTING'],
+  ['INPUT_NOTES-FILE', 'RELEASE_NOTES_FILE'],
+  ['INPUT_REPOSITORY', 'RELEASE_REPOSITORY'],
+  ['INPUT_DRAFT-ONLY', 'RELEASE_DRAFT_ONLY'],
+  ['INPUT_DRY-RUN', 'RELEASE_DRY_RUN'],
+  ['INPUT_PREFLIGHT-ONLY', 'RELEASE_IMAGE_PREFLIGHT'],
+  ['INPUT_GITOPS-SCOPE', 'RELEASE_IMAGE_SCOPE'],
+  ['INPUT_WORKER', 'RELEASE_WORKER_NAME'],
+  ['INPUT_TOKEN', 'RELEASE_TOKEN'],
+  ['INPUT_SOURCE-TOKEN', 'RELEASE_SOURCE_TOKEN'],
+  ['INPUT_GITOPS-TOKEN', 'RELEASE_GITOPS_TOKEN'],
+  ['INPUT_RECEIPT-FILE', 'RELEASE_RECEIPT_FILE'],
+];
+
+export function envFromInputs(type, env = process.env) {
+  const mapped = { ...env, RELEASE_TYPE: type };
+  for (const [inputKey, releaseKey] of DELIVERY_INPUT_MAP) {
+    if (env[inputKey] !== undefined) mapped[releaseKey] = env[inputKey];
+  }
+  return mapped;
+}
+
+export async function runAction(type, env = process.env) {
+  try {
+    await main(envFromInputs(type, env));
+    if (!env.GITHUB_STEP_SUMMARY) console.log('delivery complete');
+  } catch (error) {
+    console.error(formatError(error));
+    process.exitCode = 1;
+  }
+}
+
 export async function main(env = process.env) {
   const dryRun = env.RELEASE_DRY_RUN || 'true';
   if (!['true', 'false'].includes(dryRun)) throw new Error('dry-run must be boolean');
