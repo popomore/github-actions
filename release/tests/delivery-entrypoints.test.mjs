@@ -100,6 +100,7 @@ test('release-assets and release-apple node24 entrypoints run end-to-end from IN
     encoding: 'utf8',
     env: {
       ...process.env,
+      GITHUB_EVENT_NAME: 'pull_request',
       GITHUB_REPOSITORY: 'example/app',
       GITHUB_SHA: sha,
       GITHUB_OUTPUT: assetsOut,
@@ -120,6 +121,7 @@ test('release-assets and release-apple node24 entrypoints run end-to-end from IN
     encoding: 'utf8',
     env: {
       ...process.env,
+      GITHUB_EVENT_NAME: 'pull_request',
       GITHUB_REPOSITORY: 'example/app',
       GITHUB_SHA: sha,
       GITHUB_OUTPUT: appleOut,

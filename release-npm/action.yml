@@ -1,5 +1,5 @@
 name: Release npm
-description: Deliver one source-bound npm release, including its configured preparation, consumption and verification.
+description: Deliver one source-bound npm release, including its configured preparation, consumption and verification. Callers must provide npm on PATH (npm >= 11.5.1 for tokenless OIDC trusted publishing).
 inputs:
   plan:
     description: Optional JSON release plan. Omit on tag push when supplying manifest to resolve directly from the annotated tag.
