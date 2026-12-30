@@ -34,38 +34,12 @@ inputs:
 outputs:
   status:
     description: verified, published, deployed, partial or failed; runtime acceptance is separate.
-    value: ${{ steps.delivery.outputs.status }}
   exists:
     description: With check-existing, whether the distribution already has this release.
-    value: ${{ steps.delivery.outputs.exists }}
   complete:
     description: With check-existing, whether every planned asset is present with matching bytes.
-    value: ${{ steps.delivery.outputs.complete }}
   receipt:
     description: Delivery and runtime evidence receipt file.
-    value: ${{ steps.delivery.outputs.receipt }}
 runs:
-  using: composite
-  steps:
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-      with:
-        node-version: '26.13.0'
-        package-manager-cache: false
-    - id: delivery
-      shell: bash
-      env:
-        RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
-        RELEASE_TYPE: assets
-        RELEASE_PLAN: ${{ inputs.plan }}
-        RELEASE_MANIFEST: ${{ inputs.manifest }}
-        RELEASE_TAG: ${{ inputs.tag }}
-        RELEASE_FILES: ${{ inputs.files }}
-        RELEASE_CHECK_EXISTING: ${{ inputs.check-existing }}
-        RELEASE_NOTES_FILE: ${{ inputs.notes-file }}
-        RELEASE_REPOSITORY: ${{ inputs.repository }}
-        RELEASE_DRAFT_ONLY: ${{ inputs.draft-only }}
-        RELEASE_DRY_RUN: ${{ inputs.dry-run }}
-        RELEASE_TOKEN: ${{ inputs.token }}
-        RELEASE_SOURCE_TOKEN: ${{ inputs.source-token }}
-        RELEASE_RECEIPT_FILE: ${{ inputs.receipt-file }}
-      run: node "$RELEASE_ACTION_ROOT/release/src/delivery/action.mjs"
+  using: node24
+  main: action.mjs

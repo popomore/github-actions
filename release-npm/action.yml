@@ -1,5 +1,5 @@
 name: Release npm
-description: Deliver one source-bound npm release, including its configured preparation, consumption and verification.
+description: Deliver one source-bound npm release, including its configured preparation, consumption and verification. Callers must provide npm on PATH (npm >= 11.5.1 for tokenless OIDC trusted publishing).
 inputs:
   plan:
     description: Optional JSON release plan. Omit on tag push when supplying manifest to resolve directly from the annotated tag.
@@ -24,28 +24,8 @@ inputs:
 outputs:
   status:
     description: verified, published, deployed, partial or failed; runtime acceptance is separate.
-    value: ${{ steps.delivery.outputs.status }}
   receipt:
     description: Delivery and runtime evidence receipt file.
-    value: ${{ steps.delivery.outputs.receipt }}
 runs:
-  using: composite
-  steps:
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-      with:
-        node-version: '26.13.0'
-        package-manager-cache: false
-    - id: delivery
-      shell: bash
-      env:
-        RELEASE_ACTION_ROOT: ${{ github.action_path }}/..
-        RELEASE_TYPE: npm
-        RELEASE_PLAN: ${{ inputs.plan }}
-        RELEASE_MANIFEST: ${{ inputs.manifest }}
-        RELEASE_TAG: ${{ inputs.tag }}
-        RELEASE_FILES: ${{ inputs.files }}
-        RELEASE_DRY_RUN: ${{ inputs.dry-run }}
-        RELEASE_TOKEN: ${{ inputs.token }}
-        RELEASE_SOURCE_TOKEN: ${{ inputs.source-token }}
-        RELEASE_RECEIPT_FILE: ${{ inputs.receipt-file }}
-      run: node "$RELEASE_ACTION_ROOT/release/src/delivery/action.mjs"
+  using: node24
+  main: action.mjs

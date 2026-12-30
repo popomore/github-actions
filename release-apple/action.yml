@@ -58,60 +58,24 @@ inputs:
 outputs:
   status:
     description: verified or published.
-    value: ${{ steps.deliver.outputs.status }}
   channel:
     description: Resolved channel (preview or stable).
-    value: ${{ steps.deliver.outputs.channel }}
   target:
     description: Resolved delivery target (testflight, app-store, or github-release).
-    value: ${{ steps.deliver.outputs.target }}
   tag:
     description: Immutable planned tag.
-    value: ${{ steps.deliver.outputs.tag }}
   version:
     description: Planned semantic version.
-    value: ${{ steps.deliver.outputs.version }}
   source-sha:
     description: Verified source commit SHA.
-    value: ${{ steps.deliver.outputs.source-sha }}
   plan:
     description: Resolved JSON release plan.
-    value: ${{ steps.deliver.outputs.plan }}
   receipt:
     description: Delivery receipt path.
-    value: ${{ steps.deliver.outputs.receipt }}
   exists:
     description: For check-existing on github-release, whether a release exists.
-    value: ${{ steps.deliver.outputs.exists }}
   complete:
     description: For check-existing on github-release, whether all planned assets are complete.
-    value: ${{ steps.deliver.outputs.complete }}
 runs:
-  using: composite
-  steps:
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-      with:
-        node-version: '26.13.0'
-        package-manager-cache: false
-    - id: deliver
-      shell: bash
-      env:
-        APPLE_PLATFORM: ${{ inputs.platform }}
-        APPLE_PLAN: ${{ inputs.plan }}
-        APPLE_MANIFEST: ${{ inputs.manifest }}
-        APPLE_TAG: ${{ inputs.tag }}
-        APPLE_CHANNEL_MODE: ${{ inputs.channel-mode }}
-        APPLE_FILES: ${{ inputs.files }}
-        APPLE_NOTARIZE_FILE: ${{ inputs.notarize-file }}
-        APPLE_REPOSITORY: ${{ inputs.repository }}
-        APPLE_NOTES_FILE: ${{ inputs.notes-file }}
-        APPLE_DRAFT_ONLY: ${{ inputs.draft-only }}
-        APPLE_CHECK_EXISTING: ${{ inputs.check-existing }}
-        APPLE_API_KEY: ${{ inputs.apple-api-key }}
-        APPLE_API_ISSUER: ${{ inputs.apple-api-issuer }}
-        APPLE_API_PRIVATE_KEY: ${{ inputs.apple-api-private-key }}
-        APPLE_DRY_RUN: ${{ inputs.dry-run }}
-        APPLE_RECEIPT_FILE: ${{ inputs.receipt-file }}
-        SOURCE_TOKEN: ${{ inputs.source-token }}
-        GH_TOKEN: ${{ inputs.token }}
-      run: node "${{ github.action_path }}/../release/src/delivery/apple.mjs"
+  using: node24
+  main: action.mjs

@@ -291,6 +291,44 @@ export async function runAppleDelivery(env = process.env, cwd = process.cwd(), d
   return { ...outputs, plan, receipt: receiptFile };
 }
 
+const APPLE_INPUT_MAP = [
+  ['INPUT_PLATFORM', 'APPLE_PLATFORM'],
+  ['INPUT_PLAN', 'APPLE_PLAN'],
+  ['INPUT_MANIFEST', 'APPLE_MANIFEST'],
+  ['INPUT_TAG', 'APPLE_TAG'],
+  ['INPUT_CHANNEL-MODE', 'APPLE_CHANNEL_MODE'],
+  ['INPUT_FILES', 'APPLE_FILES'],
+  ['INPUT_NOTARIZE-FILE', 'APPLE_NOTARIZE_FILE'],
+  ['INPUT_REPOSITORY', 'APPLE_REPOSITORY'],
+  ['INPUT_NOTES-FILE', 'APPLE_NOTES_FILE'],
+  ['INPUT_DRAFT-ONLY', 'APPLE_DRAFT_ONLY'],
+  ['INPUT_CHECK-EXISTING', 'APPLE_CHECK_EXISTING'],
+  ['INPUT_APPLE-API-KEY', 'APPLE_API_KEY'],
+  ['INPUT_APPLE-API-ISSUER', 'APPLE_API_ISSUER'],
+  ['INPUT_APPLE-API-PRIVATE-KEY', 'APPLE_API_PRIVATE_KEY'],
+  ['INPUT_DRY-RUN', 'APPLE_DRY_RUN'],
+  ['INPUT_RECEIPT-FILE', 'APPLE_RECEIPT_FILE'],
+  ['INPUT_SOURCE-TOKEN', 'SOURCE_TOKEN'],
+  ['INPUT_TOKEN', 'GH_TOKEN'],
+];
+
+export function envFromAppleInputs(env = process.env) {
+  const mapped = { ...env };
+  for (const [inputKey, appleKey] of APPLE_INPUT_MAP) {
+    if (env[inputKey] !== undefined) mapped[appleKey] = env[inputKey];
+  }
+  return mapped;
+}
+
+export async function runAppleAction(env = process.env) {
+  try {
+    await runAppleDelivery(envFromAppleInputs(env));
+  } catch (error) {
+    console.error(`::error::${error.message}`);
+    process.exitCode = 1;
+  }
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runAppleDelivery().catch(error => {
     console.error(`::error::${error.message}`);
