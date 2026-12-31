@@ -1,0 +1,43 @@
+name: Release action
+description: Verify a source-bound Action release plan, optionally publish its GitHub Release, and advance the floating major version tag on stable releases.
+inputs:
+  plan:
+    description: Optional JSON release plan. Omit on tag push when supplying manifest to resolve directly from the annotated tag.
+  manifest:
+    description: Optional source-controlled unit manifest path used to resolve the plan directly from the annotated tag.
+  tag:
+    description: Optional annotated release tag; defaults to the triggering tag on tag push.
+    default: ''
+  files:
+    description: Optional JSON array of explicit release files to attach when publish_release is enabled; defaults to the source delivery policy.
+  notes-file:
+    description: Optional runtime release notes file; overrides the source delivery policy's notes_file and the planned notes.
+  dry-run:
+    description: Validate without remote writes or resource hooks.
+    default: 'true'
+  source-token:
+    description: Source-repository credential for provenance checks; independent of distribution credentials.
+    default: ${{ github.token }}
+  token:
+    description: Explicitly scoped workflow token for GitHub Release publication and floating major tag updates.
+    default: ${{ github.token }}
+  receipt-file:
+    description: Optional output receipt path.
+outputs:
+  status:
+    description: verified, published, deployed, partial or failed.
+  tag:
+    description: Immutable semantic release tag resolved from the plan.
+  major-tag:
+    description: Floating major version tag (for example v1) when enabled for this channel, otherwise empty.
+  major-tag-status:
+    description: Floating major tag result (disabled, verified, created, updated, unchanged, or skipped-older).
+  version:
+    description: Semantic version resolved from the plan.
+  source-sha:
+    description: Verified 40-character commit SHA.
+  receipt:
+    description: Delivery and runtime evidence receipt file.
+runs:
+  using: node24
+  main: action.mjs

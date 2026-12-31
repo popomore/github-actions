@@ -33,7 +33,11 @@ export async function runWorkflowCheck(env = process.env, { rootDir = process.cw
     const yamlFiles = existsSync(wfAbs)
       ? readdirSync(wfAbs).filter(f => /\.ya?ml$/.test(f)).sort().map(f => join(workflowsDir, f))
       : [];
-    errors.push(...validateActionReferences(rootDir, yamlFiles));
+    const allowMajorTagPrefixes = input(env, 'allow-major-tag-prefixes', '')
+      .split(',')
+      .map(item => item.trim())
+      .filter(Boolean);
+    errors.push(...validateActionReferences(rootDir, yamlFiles, { allowMajorTagPrefixes }));
   }
 
   let policy = null;

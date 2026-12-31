@@ -18,6 +18,7 @@ popomore projects.
 | --- | --- |
 | [`pr-title`](pr-title/README.md) | Check the Conventional Commit subject used for a squash merge. |
 | [`release`](release/action.yml) | Plan scoped releases and create immutable annotated tags. |
+| [`release-action`](release-action/action.yml) | Verify Action release plans, publish GitHub Releases, and advance floating major tags (`v1`, `v2`). |
 | [`release-assets`](release-assets/action.yml) | Publish an exact GitHub Release asset set. |
 | [`release-apple`](docs/release-apple.md) | Verify source-bound Apple (macOS / iOS) plans and deliver signed builds. |
 | [`release-npm`](release-npm/action.yml) | Verify and publish a packed npm package. |

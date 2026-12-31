@@ -5,6 +5,7 @@ import { historicalPreviewType, parseSemanticTag, safeTag, validatePlan, verifyC
 import { canonicalPreview } from '../tags.mjs';
 import { artifacts, command, inside } from './files.mjs';
 import { publishAssets, inspectRelease } from './assets.mjs';
+import { deliverAction } from './action-release.mjs';
 import { formatError } from './github.mjs';
 import { publishNpm, publishPython, imageArgs, releaseImage, releaseWorker, workerArgs } from './adapters.mjs';
 import { checkImageScope } from './image-scope.mjs';
@@ -38,6 +39,12 @@ export function deliveryPolicy(unit, plan) {
     if (other && targets.some(row => workerTargets(other).some(peer => resolve(peer.directory) === resolve(row.directory) && (peer.config ? resolve(peer.directory, peer.config) : '') === (row.config ? resolve(row.directory, row.config) : '') && peer.environment === row.environment))) throw new Error('Worker preview and stable require distinct explicit environments');
   }
   if (unit.type === 'npm' && (policy.dist_tag === 'latest' && channel === 'preview' || !policy.dist_tag)) throw new Error('Preview cannot update the npm latest channel');
+  if (unit.type === 'action') {
+    if (typeof policy.major_tag !== 'boolean') throw new Error('Action delivery requires an explicit boolean major_tag policy');
+    if (channel === 'preview' && policy.major_tag) throw new Error('Preview cannot update a floating major Action tag');
+    if (policy.publish_release !== undefined && typeof policy.publish_release !== 'boolean') throw new Error('Action publish_release must be boolean');
+    if (policy.files !== undefined && (!Array.isArray(policy.files) || policy.files.some(file => typeof file !== 'string'))) throw new Error('Action files must be a list of file paths');
+  }
   return policy;
 }
 function checkPortableArchive(options, archive) {
@@ -60,10 +67,10 @@ export async function deliverImage(options, archive, publish = releaseImage) {
 function writeReceipt(receipt, file, env) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(receipt, null, 2) + '\n');
-  if (env.GITHUB_OUTPUT) for (const [key, value] of Object.entries({ status: receipt.status, receipt: file, tag: receipt.tag, version: receipt.version, 'source-sha': receipt.source_sha, 'image-ref': receipt.target?.image_ref ?? '' })) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
-  return file;
-  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `Release ${receipt.unit}: ${receipt.status}; source \`${receipt.source_sha}\`; channel ${receipt.channel}.\n`);
+  if (env.GITHUB_OUTPUT) for (const [key, value] of Object.entries({ status: receipt.status, receipt: file, tag: receipt.tag, version: receipt.version, 'source-sha': receipt.source_sha, 'image-ref': receipt.target?.image_ref ?? '', 'major-tag': receipt.target?.major_tag ?? '', 'major-tag-status': receipt.target?.major_tag_status ?? '' })) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `Release ${receipt.unit}: ${receipt.status}; source \`${receipt.source_sha}\`; channel ${receipt.channel}${receipt.target?.major_tag ? `; major tag \`${receipt.target.major_tag}\` (${receipt.target.major_tag_status})` : ''}.\n`);
   console.log(JSON.stringify({ unit: receipt.unit, status: receipt.status, receipt: file }));
+  return file;
 }
 // Registry writes cannot be atomic. Check every identity and dist-tag before
 // committing the first package, then re-check at each write to catch races.
@@ -108,7 +115,7 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
   return result;
 }
 export async function deliver({ type, workerName = '', plan: inputPlan, planFile, manifest: manifestPath, tag: inputTag, files: selectedFiles, repository: repositoryOverride, notes: noteOverride, draftOnly = false, checkExisting = false, dryRun = true, token = '', sourceToken = token, gitopsToken = '', receiptFile, cwd = process.cwd(), env = process.env, fetchImpl = fetch, publishers = {} }) {
-  if (!['assets', 'npm', 'python', 'image', 'cloudflare-worker'].includes(type)) throw new Error('Unsupported delivery type');
+  if (!['assets', 'npm', 'python', 'image', 'cloudflare-worker', 'action'].includes(type)) throw new Error('Unsupported delivery type');
   // The plan is either passed directly or resolved directly from the annotated
   // release tag and source manifest (no separate release-source step required).
   if (workerName && type !== 'cloudflare-worker') throw new Error('Worker selection requires Worker delivery');
@@ -185,7 +192,7 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
   // Additional typed outputs must be declared by the same immutable unit.
   const companion = unit.flow === 'channels' && (
     (unit.type === 'assets' && type === 'image' && unit.image_delivery) ||
-    (['npm', 'python', 'image'].includes(unit.type) && type === 'assets' && unit.assets_delivery)
+    (['npm', 'python', 'image', 'action'].includes(unit.type) && type === 'assets' && unit.assets_delivery)
   );
   if (companion && plan.type !== unit.type) throw new Error('Companion delivery requires the original plan type');
   if (type !== unit.type && !companion) throw new Error('Adapter type differs from the release plan');
@@ -258,7 +265,9 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
     // bindings, domains). Read-only validation never executes these hooks.
     hook('prepare');
     const names = selectedFiles ?? policy.files;
-    const files = ['assets', 'npm', 'python'].includes(type) ? artifacts(names, cwd) : [];
+    const files = ['assets', 'npm', 'python'].includes(type)
+      ? artifacts(names, cwd)
+      : (type === 'action' && Array.isArray(names) && names.length ? artifacts(names, cwd) : []);
     value.artifacts = files.map(({ path, ...entry }) => entry);
     if (type !== 'npm' || policy.packages === undefined) writeAttempted = !dryRun;
     if (type === 'assets') {
@@ -303,6 +312,23 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
         }
         published = !dryRun;
       }
+    } else if (type === 'action') {
+      const explicitNotes = noteOverride ?? (policy.notes_file ? git(cwd, 'show', `${plan.source_sha}:${sourcePath(policy.notes_file)}`) : undefined);
+      const notes = explicitNotes ?? plan.notes;
+      value.target = await (publishers.action ?? deliverAction)({
+        plan,
+        unit,
+        policy,
+        files,
+        notes,
+        cwd,
+        token,
+        apiUrl: env.GITHUB_API_URL,
+        fetchImpl,
+        dryRun,
+        publishRelease: publishers.assets,
+        updateMajorTag: publishers.majorTag,
+      });
     } else throw new Error('Use the Apple Action for signed package delivery');
     published = !dryRun;
     value.status = dryRun ? 'verified' : value.target?.draft ? 'partial' : 'published';

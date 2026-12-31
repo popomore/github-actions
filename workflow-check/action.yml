@@ -22,6 +22,9 @@ inputs:
   check-references:
     description: Enforce full 40-char SHA pinning on third-party Actions and valid local/self-repository references.
     default: 'true'
+  allow-major-tag-prefixes:
+    description: Comma-separated owner/repo prefixes allowed to pin floating major version tags (@vN) instead of 40-char SHAs.
+    default: ''
   run-actionlint:
     description: Install checksum-pinned actionlint and lint all workflows (with $/ self-reference compatibility).
     default: 'true'

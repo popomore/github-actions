@@ -145,7 +145,31 @@ export function validateActionDefinitions(actionsDir, { namePrefix = '' } = {}) 
   return errors;
 }
 
-export function validateActionReferences(rootDir, yamlFiles) {
+function normalizeMajorTagPrefixes(prefixes = []) {
+  const normalized = [];
+  for (const raw of prefixes) {
+    const cleaned = String(raw).trim().replace(/\/+$/, '');
+    if (!cleaned) continue;
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleaned)) {
+      throw new Error(`Invalid allow-major-tag-prefixes entry: ${raw}`);
+    }
+    normalized.push(cleaned);
+  }
+  return normalized;
+}
+
+function isAllowedMajorTagReference(ref, allowedPrefixes) {
+  if (!allowedPrefixes.length) return false;
+  const at = ref.lastIndexOf('@');
+  if (at <= 0) return false;
+  const target = ref.slice(0, at);
+  const version = ref.slice(at + 1);
+  if (!/^v(?:0|[1-9]\d*)$/.test(version)) return false;
+  return allowedPrefixes.some(prefix => target === prefix || target.startsWith(`${prefix}/`));
+}
+
+export function validateActionReferences(rootDir, yamlFiles, { allowMajorTagPrefixes = [] } = {}) {
+  const allowedPrefixes = normalizeMajorTagPrefixes(allowMajorTagPrefixes);
   const errors = [];
   for (const file of yamlFiles) {
     const text = readFileSync(join(rootDir, file), 'utf8');
@@ -161,7 +185,11 @@ export function validateActionReferences(rootDir, yamlFiles) {
         if (!existsSync(target) && !existsSync(join(target, 'action.yml'))) {
           errors.push(`${file}: local reference does not exist: ${ref}`);
         }
-      } else if (!/@[a-f0-9]{40}$/.test(ref)) {
+      } else if (/@[a-f0-9]{40}$/.test(ref)) {
+        continue;
+      } else if (isAllowedMajorTagReference(ref, allowedPrefixes)) {
+        continue;
+      } else {
         errors.push(`${file}: external action must pin a full 40-char commit SHA: ${ref}`);
       }
     }

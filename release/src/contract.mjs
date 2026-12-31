@@ -8,7 +8,7 @@ import { basename, isAbsolute, relative, resolve } from 'node:path';
 import { GitHub } from './delivery/github.mjs';
 import { validateUnit } from './unit.mjs';
 
-export const TYPES = ['assets', 'npm', 'python', 'image', 'cloudflare-worker'];
+export const TYPES = ['assets', 'npm', 'python', 'image', 'cloudflare-worker', 'action'];
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 function gitRaw(cwd, ...args) {
   try { return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }); }

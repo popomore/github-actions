@@ -67,3 +67,52 @@ test('rejects non-kebab inputs, unpinned external actions, and non-manual Test w
   assert.ok(validateActionDefinitions(join(dir, '.github/actions')).some(e => /bad_input.*kebab-case/.test(e)));
   assert.ok(validateActionReferences(dir, ['.github/workflows/test-smoke.yml']).some(e => /full 40-char/.test(e)));
 });
+
+test('allows floating @vN major tags only for allow-major-tag-prefixes while keeping strict SHA for third-party actions', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ga-wf-major-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, '.github/workflows'), { recursive: true });
+  writeFileSync(join(dir, '.github/workflows/ci-good.yml'), [
+    'name: "CI: good"',
+    'on: [workflow_dispatch]',
+    'jobs:',
+    '  check:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - uses: popomore-org/meta/.github/actions/checkout@v1',
+    '      - uses: popomore/github-actions/workflow-check@v1',
+    '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1',
+    '',
+  ].join('\n'));
+  writeFileSync(join(dir, '.github/workflows/ci-bad.yml'), [
+    'name: "CI: bad"',
+    'on: [workflow_dispatch]',
+    'jobs:',
+    '  check:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - uses: popomore-org/meta/.github/actions/checkout@main',
+    '      - uses: popomore/github-actions/workflow-check@v1.0.0',
+    '      - uses: popomore/github-actions/workflow-check@v1-preview.1',
+    '      - uses: actions/checkout@v7',
+    '',
+  ].join('\n'));
+
+  const allow = ['popomore-org/meta/', 'popomore/github-actions/'];
+  assert.deepEqual(validateActionReferences(dir, ['.github/workflows/ci-good.yml'], { allowMajorTagPrefixes: allow }), []);
+  assert.equal(validateActionReferences(dir, ['.github/workflows/ci-good.yml']).length, 2);
+
+  const badErrors = validateActionReferences(dir, ['.github/workflows/ci-bad.yml'], { allowMajorTagPrefixes: allow });
+  assert.equal(badErrors.length, 4);
+  assert.ok(badErrors.some(e => e.includes('@main')));
+  assert.ok(badErrors.some(e => e.includes('@v1.0.0')));
+  assert.ok(badErrors.some(e => e.includes('@v1-preview.1')));
+  assert.ok(badErrors.some(e => e.includes('actions/checkout@v7')));
+
+  rmSync(join(dir, '.github/workflows/ci-bad.yml'));
+  const out = await runWorkflowCheck({
+    'INPUT_RUN-ACTIONLINT': 'false',
+    'INPUT_ALLOW-MAJOR-TAG-PREFIXES': 'popomore-org/meta/,popomore/github-actions/',
+  }, { rootDir: dir });
+  assert.equal(out['workflows-checked'], '[]');
+});
