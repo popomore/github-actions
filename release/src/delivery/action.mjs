@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseSemanticTag, validatePlan, verifyCheckout, verifyRemoteSource, readUnit, resolveSource, sourcePath, git, digest, artifactVersion } from '../contract.mjs';
+import { parseSemanticTag, safeTag, validatePlan, verifyCheckout, verifyRemoteSource, readUnit, resolveSource, sourcePath, git, digest, artifactVersion } from '../contract.mjs';
 import { artifacts, command, inside } from './files.mjs';
 import { publishAssets, inspectRelease } from './assets.mjs';
 import { formatError } from './github.mjs';
@@ -114,13 +114,22 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
   let rawPlan = planFile ? JSON.parse(readFileSync(planFile, 'utf8')) : inputPlan;
   if (!rawPlan) {
     if (!manifestPath) throw new Error('Provide plan or manifest to resolve the release plan');
-    const resolvedUnit = readUnit(cwd, env.GITHUB_SHA, manifestPath);
     const effectiveTag = inputTag || (env.GITHUB_REF_TYPE === 'tag' ? env.GITHUB_REF_NAME : '');
+    const tagPush = env.GITHUB_EVENT_NAME === 'push' && env.GITHUB_REF_TYPE === 'tag' && effectiveTag === env.GITHUB_REF_NAME;
+    let sourceSha = env.GITHUB_SHA;
+    if (dryRun && !tagPush && effectiveTag) {
+      try {
+        sourceSha = git(cwd, 'rev-parse', `refs/tags/${safeTag(effectiveTag)}^{commit}`);
+      } catch {
+        // Let resolveSource report missing/invalid tag cleanly.
+      }
+    }
+    const resolvedUnit = readUnit(cwd, sourceSha, manifestPath);
     rawPlan = resolveSource({
       manifest: { ...resolvedUnit.unit, manifestSha: resolvedUnit.manifestSha },
       manifestPath,
       tag: effectiveTag,
-      sha: env.GITHUB_SHA,
+      sha: sourceSha,
       event: env.GITHUB_EVENT_NAME,
       refType: env.GITHUB_REF_TYPE,
       refName: env.GITHUB_REF_NAME,

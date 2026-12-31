@@ -10,11 +10,13 @@ in a semantic unit. Preserve the product's approved switches.
 | stable tag push | Fetch full history and release ancestry. Pass `manifest` (and `tag`) directly to the concrete delivery Action so it resolves and verifies the saved plan from the annotated tag. |
 | PR or manual planning | Use dry-run without publishing credentials. Writes are rejected. |
 
-To inspect an annotated tag manually, use `workflow_dispatch` with `dry-run: 'true'`
-and an explicit `tag`. Fetch the tag and branch history. The delivery Action's
-contract resolver verifies the original repository, source manifest and branch
-ancestry without authorizing delivery. Stable channel tags still require release
-ancestry.
+To inspect an annotated tag manually, use `workflow_dispatch` with `dry-run: 'true'`,
+check out `ref: ${{ inputs.tag }}` with full history (`fetch-depth: 0`), and pass
+`manifest` and `tag` to the delivery Action. Even when `workflow_dispatch` runs from
+a later branch tip (`GITHUB_SHA`), dry-run resolution derives the source SHA and
+historical manifest from the selected tag and verifies the original repository and
+branch ancestry without authorizing delivery. Stable channel tags still require
+release ancestry.
 
 The stable switch defaults to false. The planner returns `release=false`
 for an unchanged or disabled batch. A single active unit exposes `plan` and
