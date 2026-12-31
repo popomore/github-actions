@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest } from '../src/contract.mjs';
+import { previewCompatibilityPlan } from '../src/tags.mjs';
 import { envFromInputs } from '../src/delivery/action.mjs';
 import { envFromAppleInputs } from '../src/delivery/apple.mjs';
 
@@ -215,4 +216,73 @@ test('workflow_dispatch dry-run resolves a historical tag when GITHUB_SHA is a l
     },
   });
   assert.notEqual(live.status, 0);
+});
+
+test('workflow_dispatch dry-run inspects timestamp compatibility preview tags and fails closed on drift or live publish', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'node24-dispatch-ts-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false',
+    '-c', 'user.name=Test', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  mkdirSync(join(cwd, '.release/units'), { recursive: true });
+  const manifestRel = '.release/units/app.json';
+  const manifestBytes = JSON.stringify({
+    schema: 1, unit: 'app', type: 'assets', branch: 'main', tag_prefix: 'v',
+    versioning: 'semantic-release', flow: 'channels', prerelease: 'preview',
+    preview_tag_compatibility: 'timestamp', auto_on_main: true, auto_on_release: false,
+    delivery: { preview: { files: ['app.bin'] } },
+  });
+  writeFileSync(join(cwd, manifestRel), manifestBytes);
+  writeFileSync(join(cwd, 'app.bin'), 'preview-bytes');
+  git('add', '.');
+  git('commit', '-qm', 'feat: preview build');
+  const taggedSha = git('rev-parse', 'HEAD');
+  const commitTime = git('log', '-1', '--format=%ct', taggedSha);
+  const compatPlan = previewCompatibilityPlan({
+    schema: 1, repository: 'example/app', unit: 'app', type: 'assets',
+    channel: 'prerelease', tag: 'v1.0.0-preview.1', version: '1.0.0-preview.1',
+    source_sha: taggedSha, manifest_path: manifestRel, manifest_sha: digest(manifestBytes), notes: 'preview',
+  }, commitTime);
+  git('tag', '-a', compatPlan.tag, '-m', JSON.stringify(compatPlan));
+
+  writeFileSync(join(cwd, 'README.md'), 'later commit\n');
+  git('add', '.');
+  git('commit', '-qm', 'docs: advance main');
+  const laterSha = git('rev-parse', 'HEAD');
+  git('checkout', '-q', compatPlan.tag);
+
+  const runDispatch = extraEnv => spawnSync(process.execPath, [join(root, 'release-assets/action.mjs')], {
+    cwd,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      GITHUB_REF_TYPE: 'branch',
+      GITHUB_REF_NAME: 'main',
+      GITHUB_REPOSITORY: 'example/app',
+      GITHUB_SHA: laterSha,
+      INPUT_MANIFEST: manifestRel,
+      INPUT_TAG: compatPlan.tag,
+      'INPUT_DRY-RUN': 'true',
+      ...extraEnv,
+    },
+  });
+
+  // Fails before origin/main ancestry is established.
+  assert.notEqual(runDispatch({}).status, 0);
+
+  git('update-ref', 'refs/remotes/origin/main', laterSha);
+  const out = join(cwd, 'ts-out');
+  const receipt = join(cwd, 'ts-receipt.json');
+  writeFileSync(out, '');
+  const ok = runDispatch({ GITHUB_OUTPUT: out, 'INPUT_RECEIPT-FILE': receipt });
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(readFileSync(out, 'utf8'), /status=verified/);
+  const parsedReceipt = JSON.parse(readFileSync(receipt, 'utf8'));
+  assert.equal(parsedReceipt.channel, 'timestamp');
+  assert.equal(parsedReceipt.source_sha, taggedSha);
+
+  // Wrong repository or dry-run=false must fail closed.
+  assert.notEqual(runDispatch({ GITHUB_REPOSITORY: 'other/app' }).status, 0);
+  assert.notEqual(runDispatch({ 'INPUT_DRY-RUN': 'false' }).status, 0);
 });

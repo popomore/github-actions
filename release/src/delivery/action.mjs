@@ -1,7 +1,8 @@
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseSemanticTag, safeTag, validatePlan, verifyCheckout, verifyRemoteSource, readUnit, resolveSource, sourcePath, git, digest, artifactVersion } from '../contract.mjs';
+import { historicalPreviewType, parseSemanticTag, safeTag, validatePlan, verifyCheckout, verifyRemoteSource, readUnit, resolveSource, sourcePath, git, digest, artifactVersion } from '../contract.mjs';
+import { canonicalPreview } from '../tags.mjs';
 import { artifacts, command, inside } from './files.mjs';
 import { publishAssets, inspectRelease } from './assets.mjs';
 import { formatError } from './github.mjs';
@@ -29,7 +30,7 @@ export function selectWorkers(policy, worker = '') {
   return [selected];
 }
 export function deliveryPolicy(unit, plan) {
-  const channel = plan.channel === 'prerelease' ? 'preview' : 'stable';
+  const channel = ['prerelease', 'timestamp'].includes(plan.channel) ? 'preview' : 'stable';
   const policy = unit.delivery?.[channel];
   if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('Source unit must declare the delivery policy for this channel');
   if (unit.type === 'cloudflare-worker') {
@@ -98,7 +99,7 @@ export function runHook(phase, script, { cwd, plan, planFile, targetFile, receip
   const committed = command(['git', 'show', `${plan.source_sha}:${script}`], { cwd, raw: true });
   if (digest(readFileSync(file)) !== digest(committed)) throw new Error('Delivery hook differs from the release source');
   if (existsSync(receiptFile)) throw new Error('Hook receipt path must be fresh');
-  command([process.execPath, file], { cwd, env: { ...env, RELEASE_HOOK_PHASE: phase, RELEASE_PLAN: resolve(planFile), RELEASE_TARGET: targetFile, RELEASE_HOOK_RECEIPT: receiptFile, RELEASE_CHANNEL: plan.channel === 'prerelease' ? 'preview' : 'stable' } });
+  command([process.execPath, file], { cwd, env: { ...env, RELEASE_HOOK_PHASE: phase, RELEASE_PLAN: resolve(planFile), RELEASE_TARGET: targetFile, RELEASE_HOOK_RECEIPT: receiptFile, RELEASE_CHANNEL: ['prerelease', 'timestamp'].includes(plan.channel) ? 'preview' : 'stable' } });
   const result = JSON.parse(readFileSync(receiptFile, 'utf8'));
   if (result.schema !== 1 || result.source_sha !== plan.source_sha || result.unit !== plan.unit || result.tag !== plan.tag || result.version !== plan.version
       || !['prepared', 'submitted', 'deployed', 'verified'].includes(result.status)) throw new Error('Delivery hook returned another release identity');
@@ -125,18 +126,56 @@ export async function deliver({ type, workerName = '', plan: inputPlan, planFile
       }
     }
     const resolvedUnit = readUnit(cwd, sourceSha, manifestPath);
-    rawPlan = resolveSource({
-      manifest: { ...resolvedUnit.unit, manifestSha: resolvedUnit.manifestSha },
-      manifestPath,
-      tag: effectiveTag,
-      sha: sourceSha,
-      event: env.GITHUB_EVENT_NAME,
-      refType: env.GITHUB_REF_TYPE,
-      refName: env.GITHUB_REF_NAME,
-      dryRun,
-      repository: env.GITHUB_REPOSITORY,
-      cwd,
-    });
+    const isTimestampPreview = dryRun && env.GITHUB_EVENT_NAME === 'workflow_dispatch'
+      && resolvedUnit.unit.preview_tag_compatibility === 'timestamp'
+      && /[.]\d+-[a-f0-9]{7}$/.test(effectiveTag);
+    if (isTimestampPreview) {
+      const ref = `refs/tags/${safeTag(effectiveTag)}`;
+      if (git(cwd, 'cat-file', '-t', ref) !== 'tag') throw new Error('Expected an annotated preview tag');
+      const sha = git(cwd, 'rev-parse', `${ref}^{commit}`);
+      const saved = JSON.parse(git(cwd, 'for-each-ref', '--format=%(contents)', ref));
+      if (saved.tag !== effectiveTag || saved.source_sha !== sha || !env.GITHUB_REPOSITORY
+          || saved.repository !== env.GITHUB_REPOSITORY || saved.unit !== resolvedUnit.unit.unit
+          || historicalPreviewType(saved, cwd) !== resolvedUnit.unit.type) {
+        throw new Error('Unexpected preview origin');
+      }
+      canonicalPreview(saved, git(cwd, 'log', '-1', '--format=%ct', sha));
+      if (saved.source_sha !== sourceSha || saved.manifest_path !== manifestPath || saved.manifest_sha !== resolvedUnit.manifestSha) {
+        throw new Error('Preview differs from selected source');
+      }
+      git(cwd, 'merge-base', '--is-ancestor', sourceSha, `refs/remotes/origin/${resolvedUnit.unit.branch ?? 'main'}`);
+      rawPlan = {
+        schema: 1,
+        kind: saved.kind,
+        unit: resolvedUnit.unit.unit,
+        type: resolvedUnit.unit.type,
+        repository: env.GITHUB_REPOSITORY,
+        tag: effectiveTag,
+        version: saved.version,
+        channel: 'timestamp',
+        semantic_tag: saved.semantic_tag,
+        semantic_version: saved.semantic_version,
+        versioning: 'semantic-release',
+        source_sha: sourceSha,
+        manifest_path: manifestPath,
+        manifest_sha: resolvedUnit.manifestSha,
+        tag_object_sha: git(cwd, 'rev-parse', ref),
+        notes: typeof saved.notes === 'string' ? saved.notes : '',
+      };
+    } else {
+      rawPlan = resolveSource({
+        manifest: { ...resolvedUnit.unit, manifestSha: resolvedUnit.manifestSha },
+        manifestPath,
+        tag: effectiveTag,
+        sha: sourceSha,
+        event: env.GITHUB_EVENT_NAME,
+        refType: env.GITHUB_REF_TYPE,
+        refName: env.GITHUB_REF_NAME,
+        dryRun,
+        repository: env.GITHUB_REPOSITORY,
+        cwd,
+      });
+    }
   }
   const plan = validatePlan(rawPlan);
   verifyCheckout(plan, cwd, env, { dryRun });
