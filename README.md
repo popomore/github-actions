@@ -8,9 +8,9 @@ popomore projects.
 1. **Plan and tag** — [`release`](release/action.yml) analyzes scoped
    Conventional Commits with semantic-release and records the version and notes
    in an immutable annotated tag.
-2. **Resolve** — [`release-source`](release-source/action.yml) re-derives the
-   plan from the annotated tag and the source manifest on the tag push.
-3. **Deliver** — one concrete Action publishes the built artifacts for that plan.
+2. **Deliver** — one concrete Action resolves the plan directly from the
+   annotated tag and source manifest (or consumes a passed `plan`) and publishes
+   the built artifacts.
 
 ## Actions
 
@@ -18,9 +18,8 @@ popomore projects.
 | --- | --- |
 | [`pr-title`](pr-title/README.md) | Check the Conventional Commit subject used for a squash merge. |
 | [`release`](release/action.yml) | Plan scoped releases and create immutable annotated tags. |
-| [`release-source`](release-source/action.yml) | Resolve the plan recorded in an annotated tag. |
 | [`release-assets`](release-assets/action.yml) | Publish an exact GitHub Release asset set. |
-| [`release-apple`](docs/release-apple.md) | Verify source-bound Apple (macOS / iOS) plans and retain signed bytes for product adapters. |
+| [`release-apple`](docs/release-apple.md) | Verify source-bound Apple (macOS / iOS) plans and deliver signed builds. |
 | [`release-npm`](release-npm/action.yml) | Verify and publish a packed npm package. |
 | [`release-python`](release-python/action.yml) | Verify and upload wheel/sdist distributions. |
 | [`release-image`](release-image/action.yml) | Build/publish an immutable image and its approved image-reference update. |

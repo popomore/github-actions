@@ -7,15 +7,16 @@ in a semantic unit. Preserve the product's approved switches.
 | --- | --- |
 | main push with `auto_on_main` | Use the workflow token with contents write for the annotated preview identity. Build and deliver in that run from the single `plan` output. A preview tag push is rejected. |
 | release push with `auto_on_release` | Use a dedicated tag token to create the stable annotated tag. Do not deliver in the branch run. |
-| stable tag push | Fetch full history and release ancestry. Use `release-source` to read the saved plan and pass it to the specific delivery Action. |
+| stable tag push | Fetch full history and release ancestry. Pass `manifest` (and `tag`) directly to the concrete delivery Action so it resolves and verifies the saved plan from the annotated tag. |
 | PR or manual planning | Use dry-run without publishing credentials. Writes are rejected. |
 
-On a branch, omit the tag input of `release-source` for a tagless QA plan.
-To inspect an annotated preview, use `workflow_dispatch` with `dry-run: 'true'`
-and an explicit tag. Fetch the tag and main history. The resolver verifies
-the original repository, source manifest and main ancestry, including the
-commit time and short hash for timestamp previews. This does not authorize
-delivery. Stable channel tags still require release ancestry.
+To inspect an annotated tag manually, use `workflow_dispatch` with `dry-run: 'true'`,
+check out `ref: ${{ inputs.tag }}` with full history (`fetch-depth: 0`), and pass
+`manifest` and `tag` to the delivery Action. Even when `workflow_dispatch` runs from
+a later branch tip (`GITHUB_SHA`), dry-run resolution derives the source SHA and
+historical manifest from the selected tag and verifies the original repository and
+branch ancestry without authorizing delivery. Stable channel tags still require
+release ancestry.
 
 The stable switch defaults to false. The planner returns `release=false`
 for an unchanged or disabled batch. A single active unit exposes `plan` and
