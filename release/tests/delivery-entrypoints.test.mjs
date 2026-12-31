@@ -12,6 +12,7 @@ import { envFromAppleInputs } from '../src/delivery/apple.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const DELIVERY_ACTIONS = [
+  'release-action',
   'release-assets',
   'release-npm',
   'release-python',
@@ -20,7 +21,7 @@ const DELIVERY_ACTIONS = [
   'release-apple',
 ];
 
-test('all six zero-dependency delivery Actions run natively on node24 without setup-node', () => {
+test('all seven zero-dependency delivery Actions run natively on node24 without setup-node', () => {
   for (const dir of DELIVERY_ACTIONS) {
     const yaml = readFileSync(join(root, dir, 'action.yml'), 'utf8');
     assert.match(yaml, /^runs:\n\s+using: node24\n\s+main: action\.mjs$/m, `${dir}/action.yml must use node24`);

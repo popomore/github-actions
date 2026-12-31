@@ -3,7 +3,10 @@
 ## Versions of this repository
 
 The Actions and JavaScript helpers share one repository version,
-`vX.Y.Z`. Consumers still pin immutable commit SHAs rather than moving aliases.
+`vX.Y.Z`, plus a floating major version tag (`v1`, `v2`, ...) advanced by
+`release-action` only after a stable `vX.Y.Z` release passes verification.
+First-party consumers may pin `@v1` (via `workflow-check` `allow-major-tag-prefixes`);
+third-party external Actions remain pinned to full 40-character commit SHAs.
 API-compatible additions use minor versions; fixes use patch versions; changing
 an existing Action path, input/output contract or exported helper incompatibly
 requires a breaking-change release. A new unreleased Action can be renamed
@@ -11,10 +14,11 @@ within its introducing PR.
 
 The repository's own policy is
 [`.release/units/github-actions.json`](../.release/units/github-actions.json).
-`auto_on_main` and `auto_on_release` are currently **false**. The **Release**
-workflow can inspect a read-only plan; automatic release enabling is a separate
-product decision. Git tags are the distribution endpoint, with no npm package
-or empty Release page. `package.json`'s `0.0.0` remains development metadata.
+`auto_on_main` and `auto_on_release` are currently **false**. Pushing a
+verified annotated stable tag `vX.Y.Z` triggers `.github/workflows/release-action.yml`,
+which runs the full test suite and calls `./release-action` to publish the
+GitHub Release and advance the floating `v<major>` tag. `package.json`'s `0.0.0`
+remains development metadata.
 
 ## Versions of products using the Actions
 

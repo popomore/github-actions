@@ -4,7 +4,7 @@
   "ignore": ["docs/**", "**/*.md", "LICENSE"],
   "shared": [".github/workflows/**", ".release/**", ".node-version", "package.json", "pnpm-lock.yaml"],
   "targets": {
-    "ubuntu-latest": ["merge-pr/**", "pr-title/**", "change-scope/**", "workflow-check/**", "run-checks/**", "report/**", "release/**", "release-apple/**", "release-assets/**", "release-image/**", "release-npm/**", "release-python/**", "release-source/**", "release-worker/**", "scripts/**"],
+    "ubuntu-latest": ["merge-pr/**", "pr-title/**", "change-scope/**", "workflow-check/**", "run-checks/**", "report/**", "release/**", "release-action/**", "release-apple/**", "release-assets/**", "release-image/**", "release-npm/**", "release-python/**", "release-worker/**", "scripts/**"],
     "macos-15-intel": [
       "release/tests/create-macos-dmg.test.mjs",
       "scripts/create-macos-dmg"
