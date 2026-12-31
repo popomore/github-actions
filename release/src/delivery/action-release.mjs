@@ -20,23 +20,30 @@ export function majorTagForPlan(plan, tagPrefix = 'v') {
   return { majorTag, major, minor, patch, channel: identity.channel };
 }
 
-export function findHigherStableTag({ cwd = process.cwd(), tagPrefix = 'v', major, minor, patch }) {
-  const raw = git(cwd, 'tag', '--list', `${tagPrefix}${major}.*`);
-  if (!raw) return '';
+function isHigherSemver(candidateMinor, candidatePatch, minor, patch) {
+  return candidateMinor > minor || (candidateMinor === minor && candidatePatch > patch);
+}
+
+function highestStableTagFromList(tags, { tagPrefix = 'v', major, minor, patch }) {
   const pattern = new RegExp(`^${escapeRegExp(tagPrefix)}${major}\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$`);
   let highest = null;
-  for (const tag of raw.split('\n').filter(Boolean)) {
+  for (const tag of tags) {
     const match = pattern.exec(tag);
     if (!match) continue;
     const otherMinor = Number(match[1]);
     const otherPatch = Number(match[2]);
-    const newerThanCurrent = otherMinor > minor || (otherMinor === minor && otherPatch > patch);
-    if (!newerThanCurrent) continue;
-    if (!highest || otherMinor > highest.minor || (otherMinor === highest.minor && otherPatch > highest.patch)) {
+    if (!isHigherSemver(otherMinor, otherPatch, minor, patch)) continue;
+    if (!highest || isHigherSemver(otherMinor, otherPatch, highest.minor, highest.patch)) {
       highest = { tag, minor: otherMinor, patch: otherPatch };
     }
   }
   return highest?.tag ?? '';
+}
+
+export function findHigherStableTag({ cwd = process.cwd(), tagPrefix = 'v', major, minor, patch }) {
+  const raw = git(cwd, 'tag', '--list', `${tagPrefix}${major}.*`);
+  if (!raw) return '';
+  return highestStableTagFromList(raw.split('\n').filter(Boolean), { tagPrefix, major, minor, patch });
 }
 
 export async function publishMajorTag({ plan, tagPrefix = 'v', cwd = process.cwd(), token, apiUrl, fetchImpl = fetch, dryRun = true }) {
@@ -65,6 +72,28 @@ export async function publishMajorTag({ plan, tagPrefix = 'v', cwd = process.cwd
     };
   }
   const api = new GitHub({ token, repository: plan.repository, apiUrl, fetchImpl });
+  // Also inspect remote matching tags so out-of-order jobs with a stale checkout cannot downgrade consumers.
+  try {
+    const remoteRefs = await api.request('GET', api.repo(`/git/matching-refs/tags/${encodeURIComponent(`${tagPrefix}${major}.`)}`));
+    if (Array.isArray(remoteRefs)) {
+      const remoteTags = remoteRefs
+        .map(item => typeof item?.ref === 'string' && item.ref.startsWith('refs/tags/') ? item.ref.slice('refs/tags/'.length) : '')
+        .filter(Boolean);
+      const remoteHigher = highestStableTagFromList(remoteTags, { tagPrefix, major, minor, patch });
+      if (remoteHigher) {
+        return {
+          major_tag: majorTag,
+          major_tag_status: 'skipped-older',
+          target_tag: plan.tag,
+          higher_tag: remoteHigher,
+          source_sha: plan.source_sha,
+          published: false,
+        };
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof GitHubError) || error.status !== 404) throw error;
+  }
   const encodedTag = encodeURIComponent(majorTag);
   const getRefPath = api.repo(`/git/ref/tags/${encodedTag}`);
   const patchRefPath = api.repo(`/git/refs/tags/${encodedTag}`);
@@ -88,13 +117,25 @@ export async function publishMajorTag({ plan, tagPrefix = 'v', cwd = process.cwd
   }
   if (existingRef?.object?.type === 'tag') {
     const existingTag = await api.request('GET', api.repo(`/git/tags/${existingRef.object.sha}`));
-    if (existingTag?.object?.type === 'commit' && existingTag.object.sha === plan.source_sha) {
-      let saved = null;
-      try { saved = JSON.parse(existingTag.message); } catch { saved = null; }
-      if (saved && saved.kind === 'action-major-alias' && saved.unit === plan.unit
-          && saved.major_tag === majorTag && saved.target_tag === plan.tag
-          && saved.version === plan.version && saved.source_sha === plan.source_sha
-          && saved.manifest_sha === plan.manifest_sha) {
+    let saved = null;
+    try { saved = JSON.parse(existingTag?.message ?? ''); } catch { saved = null; }
+    if (saved && saved.kind === 'action-major-alias' && saved.unit === plan.unit && saved.major_tag === majorTag) {
+      if (typeof saved.target_tag === 'string') {
+        const remoteHigherAlias = highestStableTagFromList([saved.target_tag], { tagPrefix, major, minor, patch });
+        if (remoteHigherAlias) {
+          return {
+            major_tag: majorTag,
+            major_tag_status: 'skipped-older',
+            target_tag: plan.tag,
+            higher_tag: remoteHigherAlias,
+            source_sha: plan.source_sha,
+            published: false,
+          };
+        }
+      }
+      if (existingTag?.object?.type === 'commit' && existingTag.object.sha === plan.source_sha
+          && saved.target_tag === plan.tag && saved.version === plan.version
+          && saved.source_sha === plan.source_sha && saved.manifest_sha === plan.manifest_sha) {
         return {
           major_tag: majorTag,
           major_tag_status: 'unchanged',

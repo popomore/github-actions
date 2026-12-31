@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: release-action-${{ github.ref }}
+  group: release-action
   cancel-in-progress: false
 jobs:
   release:

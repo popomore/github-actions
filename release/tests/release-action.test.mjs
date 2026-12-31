@@ -87,6 +87,14 @@ function createFakeGitHub({ initialRefs = {}, initialTags = {} } = {}) {
     calls.push({ method, path, body });
     const json = (status, data) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 
+    const matchingRefMatch = /\/repos\/[^/]+\/[^/]+\/git\/matching-refs\/tags\/([^/]+)$/.exec(path);
+    if (matchingRefMatch && method === 'GET') {
+      const prefix = decodeURIComponent(matchingRefMatch[1]);
+      const matched = [...refs.entries()]
+        .filter(([name]) => name.startsWith(prefix))
+        .map(([name, object]) => ({ ref: `refs/tags/${name}`, object }));
+      return json(200, matched);
+    }
     const refMatch = /\/repos\/[^/]+\/[^/]+\/git\/ref\/tags\/([^/]+)$/.exec(path);
     if (refMatch && method === 'GET') {
       const name = decodeURIComponent(refMatch[1]);
@@ -167,6 +175,22 @@ test('publishMajorTag creates, updates, stays idempotent, and skips older backpo
   assert.equal(updated.major_tag_status, 'updated');
   const patchCall = api.calls.find(c => c.method === 'PATCH');
   assert.equal(patchCall.body.force, true);
+
+  // Out-of-order older run (local git lacks v1.1.0, but remote v1 alias already targets v1.1.0) must NOT downgrade remote v1
+  const beforeOutOfOrder = api.calls.length;
+  const staleAliasGuard = await publishMajorTag({ plan, cwd, token: 'tok', dryRun: false, fetchImpl: api.fetchImpl });
+  assert.equal(staleAliasGuard.major_tag_status, 'skipped-older');
+  assert.equal(staleAliasGuard.higher_tag, 'v1.1.0');
+  assert.equal(api.calls.slice(beforeOutOfOrder).filter(c => c.method !== 'GET').length, 0);
+
+  // Out-of-order older run when remote matching-refs already contains a newer v1.2.0 tag must also skip without writing
+  const apiWithRemoteTag = createFakeGitHub({
+    initialRefs: { 'v1.2.0': { type: 'tag', sha: 'b'.repeat(40) } },
+  });
+  const staleRemoteTagGuard = await publishMajorTag({ plan, cwd, token: 'tok', dryRun: false, fetchImpl: apiWithRemoteTag.fetchImpl });
+  assert.equal(staleRemoteTagGuard.major_tag_status, 'skipped-older');
+  assert.equal(staleRemoteTagGuard.higher_tag, 'v1.2.0');
+  assert.equal(apiWithRemoteTag.calls.filter(c => c.method !== 'GET').length, 0);
 
   // Backport v1.0.1 when v1.1.0 already exists in git skips moving v1 backwards (and ignores v1.2.0-preview.1)
   git(cwd, 'tag', '-a', 'v1.1.0', sha, '-m', 'stable');
